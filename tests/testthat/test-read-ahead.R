@@ -174,5 +174,5 @@ test_that("native arenas preserve long UTF-8 text and every SAS missing tag", {
   expected <- haven::read_sas(path)
   actual <- collect_chunks(path, chunk_rows = 5L, dates = FALSE)$data
   expect_equal(plain_values(actual), plain_values(expected))
-  expect_identical(writeBin(actual$value, raw()), writeBin(expected$value, raw()))
+  expect_identical(writeBin(actual$value, raw()), writeBin(as.vector(expected$value), raw()))
 })
