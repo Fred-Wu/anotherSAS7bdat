@@ -15,6 +15,7 @@
 #include <thread>
 #include <vector>
 #include "arrow-export.h"
+#include "numeric-transfer.h"
 
 extern "C" {
 #include "readstat/readstat.h"
@@ -205,18 +206,43 @@ public:
 
     void consume(int rows) {
         std::lock_guard<std::mutex> lock(mutex);
-        delivered += rows;
-        while (rows > 0) {
-            int count = std::min(rows, pending.front()->rows - pending_offset);
-            pending_offset += count;
-            rows -= count;
-            if (pending_offset == pending.front()->rows) {
-                if (recycled.size() < 2) recycled.push_back(std::move(pending.front()));
-                pending.pop_front();
-                pending_offset = 0;
+        consume_locked(rows);
+    }
+
+    // All allocations, conversions, missing-tag extraction and interrupt
+    // checks precede this transaction. Validate the entire transfer list
+    // before the first swap. The worker cannot recycle the batch until the
+    // transfers and consumption are both complete.
+    void commit_arrow_delivery(const Delivery& delivery,
+                               const std::vector<sas_arrow::NumericTransfer>& transfers) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (closed || cancelled.load())
+            throw std::logic_error("Cannot commit an export from a closed SAS reader.");
+        if (!transfers.empty()) {
+            if (!sas_arrow::whole_batch(delivery) || pending.empty() ||
+                pending_offset != 0 || pending.front().get() != delivery.slices.front().batch)
+                throw std::logic_error("Invalid complete batch for Arrow buffer transfer.");
+            Batch& batch = *pending.front();
+            size_t previous = 0;
+            bool first = true;
+            for (const auto& transfer : transfers) {
+                if (transfer.column >= columns.size() ||
+                    transfer.column >= batch.columns.size() ||
+                    columns[transfer.column].string ||
+                    (!first && transfer.column <= previous))
+                    throw std::logic_error("Invalid numeric column for Arrow buffer transfer.");
+                sas_arrow::validate_numeric_transfer(
+                    transfer, batch.columns[transfer.column].numbers,
+                    static_cast<size_t>(delivery.rows));
+                previous = transfer.column;
+                first = false;
             }
+            // From here to consume_locked(): no allocations, R calls,
+            // interrupt checks or operations that can throw.
+            for (const auto& transfer : transfers)
+                sas_arrow::commit_numeric_transfer(transfer, batch.columns[transfer.column].numbers);
         }
-        cv.notify_all();
+        consume_locked(delivery.rows);
     }
 
     void close() noexcept {
@@ -241,6 +267,23 @@ public:
     }
 
 private:
+    // mutex is held; never allocate while committing an Arrow export.
+    void consume_locked(int rows) noexcept {
+        delivered += rows;
+        while (rows > 0) {
+            int count = std::min(rows, pending.front()->rows - pending_offset);
+            pending_offset += count;
+            rows -= count;
+            if (pending_offset == pending.front()->rows) {
+                if (recycled.size() < 2 && recycled.size() < recycled.capacity())
+                    recycled.push_back(std::move(pending.front()));
+                pending.pop_front();
+                pending_offset = 0;
+            }
+        }
+        cv.notify_all();
+    }
+
     std::thread worker;
     std::mutex mutex;
     std::condition_variable cv;
@@ -629,12 +672,19 @@ sas_arrow::Owner<ArrowSchema> arrow_schema(Reader& reader, bool dates,
 }
 
 sas_arrow::Owner<ArrowArray> arrow_column(Reader& reader, const Delivery& delivery,
-                                         size_t index, bool dates, bool tags) {
+                                         size_t index, bool dates, bool tags,
+                                         std::vector<sas_arrow::NumericTransfer>* transfers = nullptr) {
     auto result = sas_arrow::array(delivery.rows);
     auto& storage = *static_cast<sas_arrow::ArrayStorage*>(result->private_data);
     const auto& col = reader.columns[index];
     const auto format = tags ? "u" : arrow_format(col, dates);
     const bool text = tags || col.string;
+    // Only a single complete pending batch is eligible. Its vectors are
+    // immutable until commit; never move them during fallible preparation.
+    const bool transfer = transfers && !text && format == "g";
+    if (transfer && delivery.slices.front().batch->columns[index].numbers.size() !=
+            static_cast<size_t>(delivery.rows))
+        throw std::logic_error("Invalid numeric column length for Arrow export.");
     if (text) {
         storage.offsets.reserve(static_cast<size_t>(delivery.rows) + 1);
         storage.offsets.push_back(0);
@@ -651,7 +701,7 @@ sas_arrow::Owner<ArrowArray> arrow_column(Reader& reader, const Delivery& delive
         storage.text.reserve(bytes);
     } else if (format == "tdD") storage.days.resize(delivery.rows);
     else if (format == "tsu:UTC") storage.instants.resize(delivery.rows);
-    else storage.numbers.resize(delivery.rows);
+    else if (!transfer) storage.numbers.resize(delivery.rows);
     if (!col.string || tags) sas_arrow::validity(storage, delivery.rows);
 
     int dest = 0;
@@ -692,7 +742,7 @@ sas_arrow::Owner<ArrowArray> arrow_column(Reader& reader, const Delivery& delive
                         instant >= -static_cast<long double>(INT64_MIN))
                         Rcpp::stop("Column '%s' contains an out-of-range timestamp; use dates = FALSE.", col.name);
                     storage.instants[dest] = static_cast<int64_t>(instant);
-                } else storage.numbers[dest] = value;
+                } else if (!transfer) storage.numbers[dest] = value;
             }
         }
     }
@@ -700,8 +750,13 @@ sas_arrow::Owner<ArrowArray> arrow_column(Reader& reader, const Delivery& delive
     if (text) storage.buffers = {validity, storage.offsets.data(), storage.text.data()};
     else if (format == "tdD") storage.buffers = {validity, storage.days.data()};
     else if (format == "tsu:UTC") storage.buffers = {validity, storage.instants.data()};
-    else storage.buffers = {validity, storage.numbers.data()};
+    else storage.buffers = {validity, transfer ? nullptr : storage.numbers.data()};
     sas_arrow::finish(*result);
+    if (transfer) {
+        const auto& source = delivery.slices.front().batch->columns[index].numbers;
+        transfers->push_back({index, source.data(), static_cast<size_t>(delivery.rows),
+                              &storage.numbers, &storage.buffers[1]});
+    }
     return result;
 }
 
@@ -814,9 +869,18 @@ SEXP native_arrow_schema(SEXP ptr, bool dates, std::vector<std::string> tags) {
 }
 
 // [[Rcpp::export]]
-SEXP native_arrow_next(SEXP ptr, int n, bool dates, std::vector<std::string> tags) {
+SEXP native_arrow_next(SEXP ptr, int n, bool dates, std::vector<std::string> tags,
+                       bool copy_only = false) {
     if (n < 1) Rcpp::stop("Chunk row limit must be positive.");
     Reader& reader = get_reader(ptr);
+    // Prepare protected, empty external pointers before acquiring a delivery
+    // or creating native owners. R allocation failures cannot strand a
+    // moved vector or bypass destruction of the native export tree.
+    Rcpp::Shield<SEXP> result(sas_arrow::prepare_export());
+    SEXP array_ptr = VECTOR_ELT(result, 0);
+    SEXP schema_ptr = VECTOR_ELT(result, 1);
+    double* stats = REAL(VECTOR_ELT(result, 2));
+
     auto schema = arrow_schema(reader, dates, tags);
     const Delivery delivery = reader.next(n);
     if (delivery.rows == 0) return R_NilValue;
@@ -824,20 +888,41 @@ SEXP native_arrow_next(SEXP ptr, int n, bool dates, std::vector<std::string> tag
     auto& storage = *static_cast<sas_arrow::ArrayStorage*>(root->private_data);
     storage.buffers = {nullptr}; // Struct arrays have one validity buffer.
     storage.children.reserve(reader.columns.size() * 2);
+
+    std::vector<sas_arrow::NumericTransfer> transfers;
+    const bool eligible = !copy_only && sas_arrow::whole_batch(delivery);
+    if (eligible) transfers.reserve(reader.columns.size());
     for (size_t i = 0; i < reader.columns.size(); ++i) {
-        auto child = arrow_column(reader, delivery, i, dates, false);
+        auto child = arrow_column(reader, delivery, i, dates, false,
+                                  eligible ? &transfers : nullptr);
         storage.children.push_back(child.release());
     }
+    // The original numeric vectors must still be intact here, including
+    // their tagged NA payloads. Preserve the public column order.
     for (size_t i = 0; i < tags.size(); ++i) {
         if (tags[i].empty()) continue;
         auto child = arrow_column(reader, delivery, i, false, true);
         storage.children.push_back(child.release());
     }
     sas_arrow::finish(*root);
-    Rcpp::List result = Rcpp::List::create(
-        Rcpp::Named("array") = sas_arrow::export_array(std::move(root)),
-        Rcpp::Named("schema") = sas_arrow::export_schema(std::move(schema)));
-    reader.consume(delivery.rows);
+
+    // Internal diagnostics: count and logical/capacity bytes of vectors
+    // selected for transfer. The R writer ignores this extra list member.
+    stats[0] = static_cast<double>(transfers.size());
+    stats[1] = stats[2] = 0;
+    for (const auto& transfer : transfers) {
+        const auto& source = delivery.slices.front().batch->columns[transfer.column].numbers;
+        stats[1] += static_cast<double>(source.size()) * sizeof(double);
+        stats[2] += static_cast<double>(source.capacity()) * sizeof(double);
+    }
+    reader.check_interrupt();
+
+    // Commit is non-allocating after validation. Do not access the source
+    // batch again after this call: the worker may already be resetting it.
+    reader.commit_arrow_delivery(delivery, transfers);
+    // Attach to already protected handles without allocation or R evaluation.
+    R_SetExternalPtrAddr(array_ptr, root.release());
+    R_SetExternalPtrAddr(schema_ptr, schema.release());
     return result;
 }
 

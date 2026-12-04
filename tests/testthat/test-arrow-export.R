@@ -1,0 +1,73 @@
+test_that("complete numeric Arrow exports transfer buffers and match copied values", {
+  skip_if_not_installed("arrow", "18.1.0")
+  for (compression in c("uncompressed", "rle", "rdc")) {
+    for (dates in c(TRUE, FALSE)) {
+      local({
+        a <- sas7bdat_open(example_path(compression), chunk_rows = 17L, dates = dates)
+        b <- sas7bdat_open(example_path(compression), chunk_rows = 17L, dates = dates)
+        on.exit({sas7bdat_close(a); sas7bdat_close(b)})
+        info <- sas7bdat_info(a)
+        tags <- ifelse(info$columns$type == "double",
+                       paste0(info$columns$name, "__test_tag"), "")
+        retained <- list()
+        repeat {
+          x <- anotherSAS7bdat:::native_arrow_next(a$ptr, 17L, dates, tags)
+          y <- anotherSAS7bdat:::native_arrow_next(b$ptr, 17L, dates, tags, copy_only = TRUE)
+          expect_identical(is.null(x), is.null(y))
+          if (is.null(x)) break
+          xa <- arrow::RecordBatch$import_from_c(x$array, x$schema)
+          ya <- arrow::RecordBatch$import_from_c(y$array, y$schema)
+          expect_gt(x$numeric_transfer[["columns"]], 0)
+          expect_equal(x$numeric_transfer[["bytes"]],
+                       8 * xa$num_rows * x$numeric_transfer[["columns"]])
+          expect_true(x$numeric_transfer[["capacity_bytes"]] >= x$numeric_transfer[["bytes"]])
+          expect_equal(unname(y$numeric_transfer), c(0, 0, 0))
+          expect_identical(as.data.frame(xa), as.data.frame(ya))
+          retained[[length(retained) + 1L]] <- list(batch = xa, expected = as.data.frame(ya))
+        }
+        sas7bdat_close(a)
+        sas7bdat_close(b)
+        gc()
+        for (item in retained) expect_identical(as.data.frame(item$batch), item$expected)
+      })
+    }
+  }
+})
+
+test_that("partial prefetched batches use the copying fallback", {
+  skip_if_not_installed("arrow", "18.1.0")
+  reader <- sas7bdat_open(example_path("uncompressed"), chunk_rows = 17L,
+                          columns = "id", dates = FALSE)
+  on.exit(sas7bdat_close(reader))
+  first <- anotherSAS7bdat:::native_arrow_next(reader$ptr, 17L, FALSE, "")
+  expect_equal(first$numeric_transfer[["columns"]], 1)
+  expect_gte(wait_for_decoded(reader, 34)$rows_decoded, 34)
+  partial <- anotherSAS7bdat:::native_arrow_next(reader$ptr, 3L, FALSE, "")
+  expect_equal(partial$numeric_transfer[["columns"]], 0)
+  batch <- arrow::RecordBatch$import_from_c(partial$array, partial$schema)
+  expected <- collect_chunks(example_path("uncompressed"), columns = "id", dates = FALSE)$data
+  expect_identical(as.numeric(as.data.frame(batch)$id), as.numeric(expected$id[18:20]))
+  # The first export was deliberately never imported.
+  rm(first)
+  gc()
+})
+
+test_that("failed temporal preparation leaves pending numeric data intact", {
+  skip_if_not_installed("arrow", "18.1.0")
+  skip_if_not_installed("haven", "2.5.5")
+  path <- tempfile(fileext = ".sas7bdat")
+  on.exit(unlink(path))
+  input <- data.frame(id = c(1, 2), day = c(3653, 3653.125))
+  attr(input$day, "format.sas") <- "DATE9."
+  suppressWarnings(haven::write_sas(input, path))
+  reader <- sas7bdat_open(path, chunk_rows = 2L)
+  on.exit(sas7bdat_close(reader), add = TRUE)
+  tags <- c("", "")
+  expect_error(anotherSAS7bdat:::native_arrow_next(reader$ptr, 2L, TRUE, tags),
+               "dates = FALSE")
+  expect_equal(sas7bdat_info(reader)$rows_delivered, 0)
+  x <- anotherSAS7bdat:::native_arrow_next(reader$ptr, 2L, FALSE, tags)
+  expect_equal(x$numeric_transfer[["columns"]], 2)
+  batch <- arrow::RecordBatch$import_from_c(x$array, x$schema)
+  expect_identical(plain_values(as.data.frame(batch)), plain_values(input))
+})

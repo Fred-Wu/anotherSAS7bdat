@@ -1,5 +1,10 @@
 # anotherSAS7bdat 0.0.9
 
+* Parquet conversion transfers existing double-column buffers to Arrow for
+  complete native batches instead of allocating and copying a second numeric
+  payload. Partial or combined batches, character columns, and converted dates
+  and datetimes retain the existing export path.
+
 * Fixed date and datetime conversion on macOS so missing values and SAS
   special missing codes are preserved exactly.
 * Fixed file-reading errors that appeared as "C++ exception (unknown reason)"
