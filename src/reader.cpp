@@ -38,7 +38,8 @@ struct Column {
 
 struct Values {
     std::vector<double> numbers;
-    // One arena per character column, with NUL-terminated cells and offsets.
+    // One arena per character column: packed UTF-8 bytes without NULs.
+    // Offsets are native-size for SAS-to-R, including batches above 2 GiB.
     std::vector<char> text;
     std::vector<size_t> offsets;
 };
@@ -79,8 +80,10 @@ struct Batch {
             auto& values = columns[i];
             if (schema[i].string) {
                 values.offsets.reserve(capacity + 1);
-                double width = sampled ? text_per_row[i] * 1.25 :
-                    std::min<size_t>(schema[i].width + 1, 64);
+                // The adaptive estimate retains its historical logical +1
+                // per cell; reserve only the actual packed payload here.
+                double width = sampled ? (text_per_row[i] - 1) * 1.25 :
+                    std::min<size_t>(schema[i].width, 64);
                 values.text.reserve(static_cast<size_t>(std::ceil(capacity * width)));
             } else {
                 values.numbers.reserve(capacity);
@@ -313,7 +316,10 @@ private:
         for (size_t i = 0; i < columns.size(); ++i) {
             if (columns[i].string) {
                 const auto& offsets = current->columns[i].offsets;
-                sample_text_bytes[i] += offsets[rows] - offsets[batch_sample_rows];
+                // Preserve the public estimate, including its logical
+                // per-cell terminator even though it is no longer stored.
+                sample_text_bytes[i] += offsets[rows] - offsets[batch_sample_rows] +
+                    static_cast<uint64_t>(added);
                 text_per_row[i] = static_cast<double>(sample_text_bytes[i]) / (sample_rows + added);
             }
         }
@@ -331,7 +337,8 @@ private:
             for (size_t i = 0; i < columns.size(); ++i)
                 if (columns[i].string)
                     text_per_row[i] = (text_per_row[i] +
-                        static_cast<double>(current->columns[i].text.size()) / current->rows) / 2;
+                        (static_cast<double>(current->columns[i].text.size()) +
+                         current->rows) / current->rows) / 2;
             refresh_estimate();
         }
     }
@@ -391,7 +398,7 @@ private:
         }
         if (last_selected >= 0) callback_columns[last_selected].last = true;
         sample_text_bytes.assign(columns.size(), 0);
-        text_per_row.assign(columns.size(), 1); // Includes each cell's terminator.
+        text_per_row.assign(columns.size(), 1); // Logical estimate includes +1 per cell.
         std::unique_lock<std::mutex> lock(mutex);
         schema_ready = true;
         cv.notify_all();
@@ -459,7 +466,7 @@ private:
                 const char* text = readstat_string_value(value);
                 if (!text) text = "";
                 size_t length = std::strlen(text);
-                values.text.insert(values.text.end(), text, text + length + 1);
+                if (length) values.text.insert(values.text.end(), text, text + length);
                 values.offsets.push_back(values.text.size());
                 if (self->byte_target) self->current->bytes += length;
             } else {
@@ -650,21 +657,54 @@ sas_arrow::Owner<ArrowArray> arrow_column(Reader& reader, const Delivery& delive
     if (text) {
         storage.offsets.reserve(static_cast<size_t>(delivery.rows) + 1);
         storage.offsets.push_back(0);
-        // Reserve once using actual decoded text lengths, excluding per-cell NULs.
-        size_t bytes = tags ? delivery.rows : 0;
+        // Ordinary Arrow UTF-8 uses signed 32-bit offsets. Check the sum
+        // before adding each slice, including deliveries spanning batches.
+        size_t bytes = tags ? static_cast<size_t>(delivery.rows) : 0;
         if (!tags) {
             for (const auto& slice : delivery.slices) {
                 const auto& values = slice.batch->columns[index];
-                bytes += values.offsets[slice.end] - values.offsets[slice.begin] -
-                    static_cast<size_t>(slice.end - slice.begin);
+                const size_t length = values.offsets[slice.end] - values.offsets[slice.begin];
+                if (length > static_cast<size_t>(INT32_MAX) - bytes)
+                    Rcpp::stop("A Parquet text batch exceeds 2 GiB; reduce chunk_rows.");
+                bytes += length;
             }
         }
-        if (bytes > INT_MAX) Rcpp::stop("A Parquet text batch exceeds 2 GiB; reduce chunk_rows.");
+        if (bytes > static_cast<size_t>(INT32_MAX))
+            Rcpp::stop("A Parquet text batch exceeds 2 GiB; reduce chunk_rows.");
         storage.text.reserve(bytes);
     } else if (format == "tdD") storage.days.resize(delivery.rows);
     else if (format == "tsu:UTC") storage.instants.resize(delivery.rows);
     else storage.numbers.resize(delivery.rows);
     if (!col.string || tags) sas_arrow::validity(storage, delivery.rows);
+
+    // Packed text can be copied once per contiguous slice. Only the
+    // offsets need per-row work: rebase each slice to the destination
+    // and narrow to int32 after the checked total above. Copy before
+    // consumption so Arrow owns its buffers independently of recycling.
+    if (col.string && !tags) {
+        int dest = 0;
+        for (const auto& slice : delivery.slices) {
+            reader.check_interrupt();
+            const auto& values = slice.batch->columns[index];
+            const size_t begin = values.offsets[slice.begin];
+            const size_t end = values.offsets[slice.end];
+            const size_t base = storage.text.size();
+            // An all-empty arena may have a null data() pointer. Do not
+            // form pointers into it when there is no payload to copy.
+            if (end != begin) {
+                storage.text.insert(storage.text.end(), values.text.data() + begin,
+                                    values.text.data() + end);
+            }
+            for (int j = slice.begin; j < slice.end; ++j, ++dest) {
+                if (dest % 16384 == 0) reader.check_interrupt();
+                storage.offsets.push_back(static_cast<int32_t>(
+                    base + (values.offsets[j + 1] - begin)));
+            }
+        }
+        storage.buffers = {nullptr, storage.offsets.data(), storage.text.data()};
+        sas_arrow::finish(*result);
+        return result;
+    }
 
     int dest = 0;
     for (const auto& slice : delivery.slices) {
@@ -680,12 +720,6 @@ sas_arrow::Owner<ArrowArray> arrow_column(Reader& reader, const Delivery& delive
                     storage.text.push_back(static_cast<char>(tag));
                     sas_arrow::valid(storage, dest);
                 } else ++result->null_count;
-                storage.offsets.push_back(static_cast<int32_t>(storage.text.size()));
-            } else if (col.string) {
-                const auto begin = values.offsets[j];
-                const auto end = values.offsets[j + 1] - 1;
-                storage.text.insert(storage.text.end(), values.text.data() + begin,
-                                    values.text.data() + end);
                 storage.offsets.push_back(static_cast<int32_t>(storage.text.size()));
             } else {
                 const double value = values.numbers[j];
@@ -761,9 +795,12 @@ SEXP native_next(SEXP ptr, int n, bool dates) {
                 for (int j = slice.begin; j < slice.end; ++j, ++dest) {
                     if (dest % 16384 == 0) reader.check_interrupt();
                     size_t begin = values.offsets[j];
-                    size_t length = values.offsets[j + 1] - begin - 1;
+                    size_t length = values.offsets[j + 1] - begin;
                     if (length > INT_MAX) Rcpp::stop("SAS string exceeds R's string length limit.");
-                    SET_STRING_ELT(x, dest, Rf_mkCharLenCE(values.text.data() + begin,
+                    // R accepts explicit lengths, including a stable empty
+                    // string pointer when the arena has no allocated bytes.
+                    const char* cell = length ? values.text.data() + begin : "";
+                    SET_STRING_ELT(x, dest, Rf_mkCharLenCE(cell,
                         static_cast<int>(length), CE_UTF8));
                 }
             }

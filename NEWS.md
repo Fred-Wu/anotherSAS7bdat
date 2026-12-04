@@ -1,5 +1,9 @@
 # anotherSAS7bdat 0.0.9
 
+* Store native character values as packed UTF-8 bytes and copy contiguous
+  character slices in bulk for Parquet conversion, preserving string values,
+  chunk limits, and native buffer reuse.
+
 * Fixed date and datetime conversion on macOS so missing values and SAS
   special missing codes are preserved exactly.
 * Fixed file-reading errors that appeared as "C++ exception (unknown reason)"
