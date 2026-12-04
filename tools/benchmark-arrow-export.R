@@ -131,5 +131,5 @@ results <- do.call(rbind, results)
 if (length(args) >= 6L) write.csv(results, args[6L], row.names = FALSE)
 cat("R:", R.version.string, "\n")
 for (p in c("anotherSAS7bdat", "Rcpp", "arrow")) {
-  if (requireNamespace(p, quietly = TRUE)) cat(p, as.character(packageVersion(p)), "\n")
+  if (p %in% loadedNamespaces()) cat(p, as.character(packageVersion(p)), "\n")
 }
