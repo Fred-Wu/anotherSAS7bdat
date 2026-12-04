@@ -71,3 +71,63 @@ test_that("failed temporal preparation leaves pending numeric data intact", {
   batch <- arrow::RecordBatch$import_from_c(x$array, x$schema)
   expect_identical(plain_values(as.data.frame(batch)), plain_values(input))
 })
+
+test_that("combined exports survive delayed import and reader finalization", {
+  skip_if_not_installed("arrow", "18.1.0")
+  for (compression in c("uncompressed", "rle", "rdc")) {
+    local({
+      a <- sas7bdat_open(example_path(compression), chunk_rows = 17L, dates = FALSE)
+      b <- sas7bdat_open(example_path(compression), chunk_rows = 17L, dates = FALSE)
+      on.exit({
+        if (exists("a", inherits = FALSE)) sas7bdat_close(a)
+        if (exists("b", inherits = FALSE)) sas7bdat_close(b)
+      })
+      info <- sas7bdat_info(a)
+      tags <- ifelse(info$columns$type == "double",
+                     paste0(info$columns$name, "__test_tag"), "")
+      exports <- expected <- list()
+      for (n in c(17L, 40L, 3L, 11L, 100L)) {
+        x <- anotherSAS7bdat:::native_arrow_next(a$ptr, n, FALSE, tags)
+        y <- anotherSAS7bdat:::native_arrow_next(b$ptr, n, FALSE, tags, copy_only = TRUE)
+        exports[[length(exports) + 1L]] <- x
+        expected[[length(expected) + 1L]] <- as.data.frame(
+          arrow::RecordBatch$import_from_c(y$array, y$schema))
+        if (n == 17L) {
+          expect_gt(x$numeric_transfer[["columns"]], 0)
+          expect_gte(wait_for_decoded(a, 51)$rows_decoded, 51)
+          expect_gte(wait_for_decoded(b, 51)$rows_decoded, 51)
+        }
+        # The 40-row request spans the prefetched 17-row batches.
+        if (n == 40L) expect_equal(x$numeric_transfer[["columns"]], 0)
+      }
+      expect_null(anotherSAS7bdat:::native_arrow_next(a$ptr, 100L, FALSE, tags))
+      expect_equal(sas7bdat_info(a)$rows_delivered, 120)
+      sas7bdat_close(a)
+      sas7bdat_close(b)
+      rm(a, b)
+      gc()
+      for (i in seq_along(exports)) {
+        batch <- arrow::RecordBatch$import_from_c(exports[[i]]$array, exports[[i]]$schema)
+        expect_identical(as.data.frame(batch), expected[[i]])
+      }
+    })
+  }
+})
+
+test_that("byte-limited complete batches still transfer numeric buffers", {
+  skip_if_not_installed("arrow", "18.1.0")
+  reader <- sas7bdat_open(example_path("rle"), chunk_rows = 100L,
+                          chunk_bytes = 80, columns = "id", dates = FALSE)
+  on.exit(sas7bdat_close(reader))
+  values <- numeric()
+  repeat {
+    x <- anotherSAS7bdat:::native_arrow_next(reader$ptr, 100L, FALSE, "")
+    if (is.null(x)) break
+    expect_equal(x$numeric_transfer[["columns"]], 1)
+    batch <- arrow::RecordBatch$import_from_c(x$array, x$schema)
+    expect_lt(batch$num_rows, 100)
+    values <- c(values, as.numeric(as.data.frame(batch)$id))
+  }
+  expected <- collect_chunks(example_path("rle"), columns = "id", dates = FALSE)$data
+  expect_identical(values, as.numeric(expected$id))
+})
