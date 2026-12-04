@@ -1,8 +1,9 @@
 # Compare the public package APIs against the official CRAN 0.0.9 release.
 # Install both revisions from source with the same R, dependencies and flags.
 # From the repository root (create .work/gc-perf/cran-lib and head-lib first):
-# Rscript -e 'install.packages("https://cran.r-project.org/src/contrib/anotherSAS7bdat_0.0.9.tar.gz", repos=NULL, type="source", lib=".work/gc-perf/cran-lib")'
-# If 0.0.9 is archived, use src/contrib/Archive/anotherSAS7bdat/anotherSAS7bdat_0.0.9.tar.gz.
+# Rscript -e 'install.packages("anotherSAS7bdat", repos="https://cran.r-project.org", type="source", lib=".work/gc-perf/cran-lib")'
+# This command assumes 0.0.9 is the current CRAN release. If archived, download
+# the official CRAN 0.0.9 source tarball and install it into cran-lib instead.
 # R CMD INSTALL --preclean --library=.work/gc-perf/head-lib .
 # Rscript tools/benchmark-outstanding-gc.R generate .work/gc-perf 1000000
 # Rscript tools/benchmark-outstanding-gc.R compare .work/gc-perf/cran-lib .work/gc-perf/head-lib .work/gc-perf 5
@@ -42,7 +43,9 @@ if (action == "compare") {
   libraries <- setNames(lapply(args[2:3], normalizePath, mustWork = TRUE), c("cran", "head"))
   stopifnot(libraries$cran != libraries$head)
   baseline <- utils::packageDescription("anotherSAS7bdat", lib.loc = libraries$cran)
-  stopifnot(identical(baseline$Version, "0.0.9"), identical(baseline$Repository, "CRAN"))
+  stopifnot(identical(baseline$Version, "0.0.9"))
+  # Source tarball installs do not always have a Repository field. Use the
+  # official CRAN tarball, not a GitHub checkout with the same version number.
   directory <- normalizePath(args[4L])
   trials <- as.integer(args[5L])
   stopifnot(trials > 0L)
