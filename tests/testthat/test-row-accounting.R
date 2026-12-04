@@ -59,3 +59,49 @@ test_that("row accounting preserves selected values and exact byte boundaries", 
     }
   }
 })
+
+test_that("mixed UTF-8 Parquet row groups retain exact byte boundaries", {
+  skip_if_not_installed("haven", "2.5.5")
+  skip_if_not_installed("arrow", "18.1.0")
+  skip_if_not(arrow::arrow_with_parquet(), "Arrow was built without Parquet support")
+  path <- tempfile(fileext = ".sas7bdat")
+  calibration_path <- tempfile(fileext = ".sas7bdat")
+  output <- tempfile(fileext = ".parquet")
+  on.exit(unlink(c(path, calibration_path, output)))
+  input <- data.frame(
+    id = as.double(seq_len(36)),
+    text = rep(c("", strrep("\u4e2d\u6587", 15), "caf\u00e9",
+                 strrep("\u00e9", 60), "", strrep("x", 700), ""), length.out = 36),
+    value = rep(c(NA_real_, 1.5, -2.25), 12)
+  )
+  selected <- c("text", "value", "id")
+  suppressWarnings(haven::write_sas(input, path))
+  # Only the fixed character estimate is platform-dependent. Calibrate it on
+  # empty text; expected row-group lengths below are independent of delivery.
+  calibration <- input[1L, , drop = FALSE]
+  calibration$text <- ""
+  suppressWarnings(haven::write_sas(calibration, calibration_path))
+  fixed <- collect_chunks(calibration_path, dates = FALSE)$info$estimated_row_bytes
+  # The first three rows contain 95 UTF-8 payload bytes but only 34 characters:
+  # byte accounting ends the first group at row 3; character counting would not.
+  target <- fixed * 3 + 50
+  expected_lengths <- c(3L, 3L, 3L, 3L, 1L, 3L, 3L, 1L,
+                        3L, 3L, 1L, 3L, 3L, 1L, 2L)
+  ends <- cumsum(expected_lengths)
+  starts <- c(1L, head(ends, -1L) + 1L)
+  result <- sas7bdat_to_parquet(path, output, chunk_rows = 7L, chunk_bytes = target,
+                               columns = selected, dates = FALSE, progress = FALSE)
+  expect_true(result$completed)
+  expect_equal(result$rows, nrow(input))
+  expect_equal(result$chunks, length(expected_lengths))
+  parquet <- arrow::ParquetFileReader$create(output)
+  expect_equal(parquet$num_row_groups, length(expected_lengths))
+  groups <- lapply(seq_along(expected_lengths), function(i) {
+    group <- as.data.frame(parquet$ReadRowGroup(i - 1L))
+    expect_identical(names(group), selected)
+    expect_identical(plain_values(group),
+                     plain_values(input[starts[i]:ends[i], selected, drop = FALSE]))
+    group
+  })
+  expect_identical(vapply(groups, nrow, integer(1)), expected_lengths)
+})
