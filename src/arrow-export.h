@@ -43,6 +43,9 @@ struct SchemaStorage {
 };
 
 struct ArrayStorage {
+    // Borrowed native buffers remain valid even if a child outlives its
+    // parent, the R reader, or other exported batches.
+    std::shared_ptr<const void> native_owner;
     std::vector<uint8_t> validity;
     std::vector<int32_t> offsets, days;
     std::vector<int64_t> instants;
@@ -134,6 +137,36 @@ inline void finalize_schema(SEXP ptr) {
     destroy(static_cast<ArrowSchema*>(R_ExternalPtrAddr(ptr)));
     R_ClearExternalPtr(ptr);
 }
+// Allocate R handles before creating any native export owners. An R
+// allocation failure cannot strand native buffers or a batch reference.
+inline SEXP prepare_export() {
+    return Rcpp::unwindProtect([]() -> SEXP {
+        SEXP result = PROTECT(Rf_allocVector(VECSXP, 3));
+        SEXP array_ptr = PROTECT(R_MakeExternalPtr(nullptr, R_NilValue, R_NilValue));
+        R_RegisterCFinalizerEx(array_ptr, finalize_array, TRUE);
+        SET_VECTOR_ELT(result, 0, array_ptr);
+        SEXP schema_ptr = PROTECT(R_MakeExternalPtr(nullptr, R_NilValue, R_NilValue));
+        R_RegisterCFinalizerEx(schema_ptr, finalize_schema, TRUE);
+        SET_VECTOR_ELT(result, 1, schema_ptr);
+        constexpr const char* fields[] = {"numeric_bytes", "text_bytes", "offset_bytes",
+            "shared_columns", "allocated", "reused", "returned", "dropped",
+            "cached_batches", "cached_bytes"};
+        SEXP stats = PROTECT(Rf_allocVector(REALSXP, 10));
+        SEXP stat_names = PROTECT(Rf_allocVector(STRSXP, 10));
+        for (int i = 0; i < 10; ++i)
+            SET_STRING_ELT(stat_names, i, Rf_mkChar(fields[i]));
+        Rf_setAttrib(stats, R_NamesSymbol, stat_names);
+        SET_VECTOR_ELT(result, 2, stats);
+        SEXP names = PROTECT(Rf_allocVector(STRSXP, 3));
+        SET_STRING_ELT(names, 0, Rf_mkChar("array"));
+        SET_STRING_ELT(names, 1, Rf_mkChar("schema"));
+        SET_STRING_ELT(names, 2, Rf_mkChar("transfer"));
+        Rf_setAttrib(result, R_NamesSymbol, names);
+        UNPROTECT(6);
+        return result;
+    });
+}
+
 inline Rcpp::RObject export_array(Owner<ArrowArray> value) {
     Rcpp::RObject ptr(R_MakeExternalPtr(value.get(), R_NilValue, R_NilValue));
     R_RegisterCFinalizerEx(ptr, finalize_array, TRUE);

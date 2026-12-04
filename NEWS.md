@@ -1,5 +1,9 @@
 # anotherSAS7bdat 0.0.9
 
+* Complete native batches can share double and packed character buffers with
+  Arrow without copying. Released batches return to a bounded native reuse
+  pool; sliced and combined batches retain the copying path.
+
 * Fixed date and datetime conversion on macOS so missing values and SAS
   special missing codes are preserved exactly.
 * Fixed file-reading errors that appeared as "C++ exception (unknown reason)"

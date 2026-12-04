@@ -133,6 +133,12 @@ jobs:
         run: bash tools/ci/setup-linux.sh
       - name: Install R dependencies with the selected C++ runtime
         run: Rscript tools/ci/install-dependencies.R
+      - name: Exercise native buffer lifetime and offset limits
+        shell: bash
+        run: |
+          cxx=$(R CMD config CXX17)
+          $cxx -std=c++17 -O2 -Wall -Wextra -Werror -pthread tools/test-native-buffers.cpp -o /tmp/test-native-buffers
+          /tmp/test-native-buffers
       - name: Report test environment
         run: |
           cat /etc/os-release

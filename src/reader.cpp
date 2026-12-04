@@ -15,6 +15,7 @@
 #include <thread>
 #include <vector>
 #include "arrow-export.h"
+#include "native-buffers.h"
 
 extern "C" {
 #include "readstat/readstat.h"
@@ -38,9 +39,9 @@ struct Column {
 
 struct Values {
     std::vector<double> numbers;
-    // One arena per character column, with NUL-terminated cells and offsets.
+    // Packed UTF-8 bytes and directly exportable offsets in the common case.
     std::vector<char> text;
-    std::vector<size_t> offsets;
+    sas_native::TextOffsets offsets;
 };
 
 struct CallbackColumn {
@@ -56,6 +57,18 @@ struct Batch {
     std::vector<uint64_t> row_ends;
     explicit Batch(size_t n) : columns(n) {}
 
+    size_t capacity_bytes() const noexcept {
+        size_t bytes = sizeof(Batch);
+        sas_native::add_capacity(bytes, columns.capacity(), sizeof(Values));
+        sas_native::add_capacity(bytes, row_ends.capacity(), sizeof(uint64_t));
+        for (const auto& values : columns) {
+            sas_native::add_capacity(bytes, values.numbers.capacity(), sizeof(double));
+            sas_native::add_capacity(bytes, values.text.capacity(), sizeof(char));
+            values.offsets.account_capacity(bytes);
+        }
+        return bytes;
+    }
+
     void reset(const std::vector<Column>& schema) {
         rows = 0;
         bytes = 0;
@@ -64,8 +77,7 @@ struct Batch {
             auto& values = columns[i];
             if (schema[i].string) {
                 values.text.clear();
-                values.offsets.clear();
-                values.offsets.push_back(0);
+                values.offsets.reset();
             } else {
                 values.numbers.clear();
             }
@@ -79,8 +91,9 @@ struct Batch {
             auto& values = columns[i];
             if (schema[i].string) {
                 values.offsets.reserve(capacity + 1);
-                double width = sampled ? text_per_row[i] * 1.25 :
-                    std::min<size_t>(schema[i].width + 1, 64);
+                // The estimate retains its historical logical +1 per cell.
+                double width = sampled ? (text_per_row[i] - 1) * 1.25 :
+                    std::min<size_t>(schema[i].width, 64);
                 values.text.reserve(static_cast<size_t>(std::ceil(capacity * width)));
             } else {
                 values.numbers.reserve(capacity);
@@ -126,8 +139,9 @@ struct NativeError {
 
 // Only the main thread creates/accesses R objects. The worker owns ReadStat,
 // its file descriptor, and the in-progress batch. One queued batch plus one
-// in-progress batch can run ahead of R. Delivered buffers return to a small
-// reuse pool only after conversion finishes; returned R objects own their data.
+// in-progress batch can run ahead of R. Published batches are immutable.
+// Shared ownership delays recycling until every exported Arrow child has
+// released its buffers. R materialisation still produces independent values.
 class Reader {
 public:
     const std::string path, encoding;
@@ -147,7 +161,6 @@ public:
         : path(std::move(p)), encoding(std::move(enc)), selected_names(std::move(names)),
           byte_target(static_cast<uint64_t>(bytes)) {
         file.fd = -1;
-        recycled.reserve(2);
         // Read R's NA payload only on the main thread, before starting ReadStat.
         for (int i = 0; i < 256; ++i) missing_values[i] = missing_value(i);
     }
@@ -209,6 +222,24 @@ public:
         return result;
     }
 
+    // Only a complete single pending batch can be borrowed. No vector is
+    // moved or mutated, so failed export preparation leaves delivery intact.
+    std::shared_ptr<const Batch> share_complete(const Delivery& delivery) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (closed || cancelled.load() || delivery.rows <= 0 ||
+            delivery.slices.size() != 1 || pending.empty() || pending_offset != 0)
+            return {};
+        const auto& slice = delivery.slices.front();
+        if (slice.batch != pending.front().get() || slice.begin != 0 ||
+            slice.end != slice.batch->rows || delivery.rows != slice.batch->rows)
+            return {};
+        return pending.front();
+    }
+
+    sas_native::BatchPool<Batch>::Snapshot pool_snapshot() const {
+        return pool->snapshot();
+    }
+
     void consume(int rows) {
         std::lock_guard<std::mutex> lock(mutex);
         delivered += rows;
@@ -217,7 +248,6 @@ public:
             pending_offset += count;
             rows -= count;
             if (pending_offset == pending.front()->rows) {
-                if (recycled.size() < 2) recycled.push_back(std::move(pending.front()));
                 pending.pop_front();
                 pending_offset = 0;
             }
@@ -232,9 +262,9 @@ public:
         }
         cv.notify_all();
         if (worker.joinable()) worker.join();
+        pool->close();
         ready.reset();
         pending.clear();
-        recycled.clear();
         current.reset();
         closed = true;
     }
@@ -255,12 +285,13 @@ private:
     int expected_columns = 0;
     std::vector<Column> source_columns;
     std::vector<CallbackColumn> callback_columns;
-    std::unique_ptr<Batch> current, ready;
-    std::vector<std::unique_ptr<Batch>> recycled;
+    std::shared_ptr<sas_native::BatchPool<Batch>> pool =
+        std::make_shared<sas_native::BatchPool<Batch>>();
+    std::shared_ptr<Batch> current, ready;
     // Main-thread-owned batches awaiting successful conversion, including a
     // partially delivered head. Their total size is bounded by the requested
     // chunk plus a batch when different n values require slicing or combining.
-    std::deque<std::unique_ptr<Batch>> pending;
+    std::deque<std::shared_ptr<Batch>> pending;
     int pending_offset = 0;
     int batch_rows = 0;
     uint64_t fixed_row_bytes = 0; // Cell estimates excluding variable-length text.
@@ -313,7 +344,10 @@ private:
         for (size_t i = 0; i < columns.size(); ++i) {
             if (columns[i].string) {
                 const auto& offsets = current->columns[i].offsets;
-                sample_text_bytes[i] += offsets[rows] - offsets[batch_sample_rows];
+                // Include the logical per-cell terminator in the estimate
+                // even though it is no longer physically stored.
+                sample_text_bytes[i] += offsets[rows] - offsets[batch_sample_rows] +
+                    static_cast<uint64_t>(added);
                 text_per_row[i] = static_cast<double>(sample_text_bytes[i]) / (sample_rows + added);
             }
         }
@@ -331,7 +365,8 @@ private:
             for (size_t i = 0; i < columns.size(); ++i)
                 if (columns[i].string)
                     text_per_row[i] = (text_per_row[i] +
-                        static_cast<double>(current->columns[i].text.size()) / current->rows) / 2;
+                        (static_cast<double>(current->columns[i].text.size()) +
+                         current->rows) / current->rows) / 2;
             refresh_estimate();
         }
     }
@@ -352,12 +387,10 @@ private:
 
     void prepare_batch(std::unique_lock<std::mutex>& lock) {
         batch_rows = requested_rows;
-        if (!recycled.empty()) {
-            current = std::move(recycled.back());
-            recycled.pop_back();
-        }
         lock.unlock();
-        if (!current) current.reset(new Batch(columns.size()));
+        // The pool has its own mutex. Never acquire the Reader mutex while
+        // holding the pool mutex (Arrow release may run on any thread).
+        current = pool->acquire(columns.size());
         current->reset(columns);
         batch_sample_rows = 0;
         reserve_current();
@@ -391,7 +424,7 @@ private:
         }
         if (last_selected >= 0) callback_columns[last_selected].last = true;
         sample_text_bytes.assign(columns.size(), 0);
-        text_per_row.assign(columns.size(), 1); // Includes each cell's terminator.
+        text_per_row.assign(columns.size(), 1); // Logical estimate includes +1 per cell.
         std::unique_lock<std::mutex> lock(mutex);
         schema_ready = true;
         cv.notify_all();
@@ -459,7 +492,7 @@ private:
                 const char* text = readstat_string_value(value);
                 if (!text) text = "";
                 size_t length = std::strlen(text);
-                values.text.insert(values.text.end(), text, text + length + 1);
+                if (length) values.text.insert(values.text.end(), text, text + length);
                 values.offsets.push_back(values.text.size());
                 if (self->byte_target) self->current->bytes += length;
             } else {
@@ -640,31 +673,86 @@ sas_arrow::Owner<ArrowSchema> arrow_schema(Reader& reader, bool dates,
     return root;
 }
 
+struct ExportStats {
+    double numeric_bytes = 0, text_bytes = 0, offset_bytes = 0, shared_columns = 0;
+};
+
 sas_arrow::Owner<ArrowArray> arrow_column(Reader& reader, const Delivery& delivery,
-                                         size_t index, bool dates, bool tags) {
+                                         size_t index, bool dates, bool tags,
+                                         const std::shared_ptr<const Batch>& owner,
+                                         ExportStats& stats) {
     auto result = sas_arrow::array(delivery.rows);
     auto& storage = *static_cast<sas_arrow::ArrayStorage*>(result->private_data);
     const auto& col = reader.columns[index];
     const auto format = tags ? "u" : arrow_format(col, dates);
-    const bool text = tags || col.string;
-    if (text) {
-        storage.offsets.reserve(static_cast<size_t>(delivery.rows) + 1);
-        storage.offsets.push_back(0);
-        // Reserve once using actual decoded text lengths, excluding per-cell NULs.
-        size_t bytes = tags ? delivery.rows : 0;
-        if (!tags) {
-            for (const auto& slice : delivery.slices) {
-                const auto& values = slice.batch->columns[index];
-                bytes += values.offsets[slice.end] - values.offsets[slice.begin] -
-                    static_cast<size_t>(slice.end - slice.begin);
+
+    if (col.string && !tags) {
+        if (owner) {
+            const auto& values = owner->columns[index];
+            if (values.offsets.size() != static_cast<size_t>(delivery.rows) + 1 ||
+                values.offsets[0] != 0 ||
+                values.offsets[delivery.rows] != values.text.size())
+                throw std::logic_error("Invalid native character offsets.");
+            if (!values.offsets.wide()) {
+                // Each exported child carries its own lifetime reference.
+                // Arrow may move or retain a child independently of the root.
+                storage.native_owner = owner;
+                storage.buffers = {nullptr, values.offsets.narrow_data(),
+                    values.text.empty() ? "" : values.text.data()};
+                sas_arrow::finish(*result);
+                stats.text_bytes += static_cast<double>(values.text.size());
+                stats.offset_bytes += static_cast<double>(values.offsets.size()) * sizeof(int32_t);
+                ++stats.shared_columns;
+                return result;
             }
         }
-        if (bytes > INT_MAX) Rcpp::stop("A Parquet text batch exceeds 2 GiB; reduce chunk_rows.");
+
+        // Partial or combined deliveries use a copying fallback. Native wide
+        // offsets may exceed int32 even when the requested slice fits.
+        size_t bytes = 0;
+        for (const auto& slice : delivery.slices) {
+            const auto& values = slice.batch->columns[index];
+            const size_t length = values.offsets[slice.end] - values.offsets[slice.begin];
+            if (length > static_cast<size_t>(INT32_MAX) - bytes)
+                Rcpp::stop("A Parquet text batch exceeds 2 GiB; reduce chunk_rows.");
+            bytes += length;
+        }
+        storage.offsets.reserve(static_cast<size_t>(delivery.rows) + 1);
+        storage.offsets.push_back(0);
         storage.text.reserve(bytes);
+        int dest = 0;
+        for (const auto& slice : delivery.slices) {
+            reader.check_interrupt();
+            const auto& values = slice.batch->columns[index];
+            const size_t begin = values.offsets[slice.begin];
+            const size_t end = values.offsets[slice.end];
+            const size_t base = storage.text.size();
+            if (end != begin)
+                storage.text.insert(storage.text.end(), values.text.data() + begin,
+                                    values.text.data() + end);
+            for (int j = slice.begin; j < slice.end; ++j, ++dest) {
+                if (dest % 16384 == 0) reader.check_interrupt();
+                storage.offsets.push_back(static_cast<int32_t>(
+                    base + (values.offsets[j + 1] - begin)));
+            }
+        }
+        storage.buffers = {nullptr, storage.offsets.data(),
+            storage.text.empty() ? "" : storage.text.data()};
+        sas_arrow::finish(*result);
+        return result;
+    }
+
+    const bool borrow = owner && !tags && format == "g";
+    if (borrow && owner->columns[index].numbers.size() != static_cast<size_t>(delivery.rows))
+        throw std::logic_error("Invalid native numeric column length.");
+    if (tags) {
+        storage.offsets.reserve(static_cast<size_t>(delivery.rows) + 1);
+        storage.offsets.push_back(0);
+        storage.text.reserve(delivery.rows);
     } else if (format == "tdD") storage.days.resize(delivery.rows);
     else if (format == "tsu:UTC") storage.instants.resize(delivery.rows);
-    else storage.numbers.resize(delivery.rows);
-    if (!col.string || tags) sas_arrow::validity(storage, delivery.rows);
+    else if (!borrow) storage.numbers.resize(delivery.rows);
+    sas_arrow::validity(storage, delivery.rows);
 
     int dest = 0;
     for (const auto& slice : delivery.slices) {
@@ -680,12 +768,6 @@ sas_arrow::Owner<ArrowArray> arrow_column(Reader& reader, const Delivery& delive
                     storage.text.push_back(static_cast<char>(tag));
                     sas_arrow::valid(storage, dest);
                 } else ++result->null_count;
-                storage.offsets.push_back(static_cast<int32_t>(storage.text.size()));
-            } else if (col.string) {
-                const auto begin = values.offsets[j];
-                const auto end = values.offsets[j + 1] - 1;
-                storage.text.insert(storage.text.end(), values.text.data() + begin,
-                                    values.text.data() + end);
                 storage.offsets.push_back(static_cast<int32_t>(storage.text.size()));
             } else {
                 const double value = values.numbers[j];
@@ -704,15 +786,21 @@ sas_arrow::Owner<ArrowArray> arrow_column(Reader& reader, const Delivery& delive
                         instant >= -static_cast<long double>(INT64_MIN))
                         Rcpp::stop("Column '%s' contains an out-of-range timestamp; use dates = FALSE.", col.name);
                     storage.instants[dest] = static_cast<int64_t>(instant);
-                } else storage.numbers[dest] = value;
+                } else if (!borrow) storage.numbers[dest] = value;
             }
         }
     }
     const void* validity = result->null_count ? storage.validity.data() : nullptr;
-    if (text) storage.buffers = {validity, storage.offsets.data(), storage.text.data()};
+    if (tags) storage.buffers = {validity, storage.offsets.data(),
+        storage.text.empty() ? "" : storage.text.data()};
     else if (format == "tdD") storage.buffers = {validity, storage.days.data()};
     else if (format == "tsu:UTC") storage.buffers = {validity, storage.instants.data()};
-    else storage.buffers = {validity, storage.numbers.data()};
+    else if (borrow) {
+        storage.native_owner = owner;
+        storage.buffers = {validity, owner->columns[index].numbers.data()};
+        stats.numeric_bytes += static_cast<double>(delivery.rows) * sizeof(double);
+        ++stats.shared_columns;
+    } else storage.buffers = {validity, storage.numbers.data()};
     sas_arrow::finish(*result);
     return result;
 }
@@ -761,9 +849,10 @@ SEXP native_next(SEXP ptr, int n, bool dates) {
                 for (int j = slice.begin; j < slice.end; ++j, ++dest) {
                     if (dest % 16384 == 0) reader.check_interrupt();
                     size_t begin = values.offsets[j];
-                    size_t length = values.offsets[j + 1] - begin - 1;
+                    size_t length = values.offsets[j + 1] - begin;
                     if (length > INT_MAX) Rcpp::stop("SAS string exceeds R's string length limit.");
-                    SET_STRING_ELT(x, dest, Rf_mkCharLenCE(values.text.data() + begin,
+                    const char* cell = length ? values.text.data() + begin : "";
+                    SET_STRING_ELT(x, dest, Rf_mkCharLenCE(cell,
                         static_cast<int>(length), CE_UTF8));
                 }
             }
@@ -826,30 +915,55 @@ SEXP native_arrow_schema(SEXP ptr, bool dates, std::vector<std::string> tags) {
 }
 
 // [[Rcpp::export]]
-SEXP native_arrow_next(SEXP ptr, int n, bool dates, std::vector<std::string> tags) {
+SEXP native_arrow_next(SEXP ptr, int n, bool dates, std::vector<std::string> tags,
+                       bool copy_only = false) {
     if (n < 1) Rcpp::stop("Chunk row limit must be positive.");
     Reader& reader = get_reader(ptr);
+    // Prepare and protect empty R handles before acquiring a delivery or
+    // allocating native owners. Attaching the finished export is non-allocating.
+    Rcpp::Shield<SEXP> result(sas_arrow::prepare_export());
+    SEXP array_ptr = VECTOR_ELT(result, 0);
+    SEXP schema_ptr = VECTOR_ELT(result, 1);
+    double* diagnostics = REAL(VECTOR_ELT(result, 2));
+
     auto schema = arrow_schema(reader, dates, tags);
     const Delivery delivery = reader.next(n);
     if (delivery.rows == 0) return R_NilValue;
+    const auto owner = copy_only ? std::shared_ptr<const Batch>{} :
+        reader.share_complete(delivery);
     auto root = sas_arrow::array(delivery.rows);
     auto& storage = *static_cast<sas_arrow::ArrayStorage*>(root->private_data);
-    storage.buffers = {nullptr}; // Struct arrays have one validity buffer.
+    storage.buffers = {nullptr};
     storage.children.reserve(reader.columns.size() * 2);
+    ExportStats stats;
     for (size_t i = 0; i < reader.columns.size(); ++i) {
-        auto child = arrow_column(reader, delivery, i, dates, false);
+        auto child = arrow_column(reader, delivery, i, dates, false, owner, stats);
         storage.children.push_back(child.release());
     }
+    // Tags and converted temporal values always use their own output buffers.
+    // The immutable source is still available for tagged-missing extraction.
     for (size_t i = 0; i < tags.size(); ++i) {
         if (tags[i].empty()) continue;
-        auto child = arrow_column(reader, delivery, i, false, true);
+        auto child = arrow_column(reader, delivery, i, false, true, owner, stats);
         storage.children.push_back(child.release());
     }
     sas_arrow::finish(*root);
-    Rcpp::List result = Rcpp::List::create(
-        Rcpp::Named("array") = sas_arrow::export_array(std::move(root)),
-        Rcpp::Named("schema") = sas_arrow::export_schema(std::move(schema)));
+    reader.check_interrupt();
+    const auto pool = reader.pool_snapshot();
+    diagnostics[0] = stats.numeric_bytes;
+    diagnostics[1] = stats.text_bytes;
+    diagnostics[2] = stats.offset_bytes;
+    diagnostics[3] = stats.shared_columns;
+    diagnostics[4] = static_cast<double>(pool.allocated);
+    diagnostics[5] = static_cast<double>(pool.reused);
+    diagnostics[6] = static_cast<double>(pool.returned);
+    diagnostics[7] = static_cast<double>(pool.dropped);
+    diagnostics[8] = static_cast<double>(pool.cached);
+    diagnostics[9] = static_cast<double>(pool.bytes);
+
     reader.consume(delivery.rows);
+    R_SetExternalPtrAddr(array_ptr, root.release());
+    R_SetExternalPtrAddr(schema_ptr, schema.release());
     return result;
 }
 
