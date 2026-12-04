@@ -1,4 +1,5 @@
 ^\.work$
+^\.vscode$
 ^tools$
 ^LICENSE\.md$
 ^\.git.*$

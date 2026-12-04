@@ -43,6 +43,12 @@ struct Values {
     std::vector<size_t> offsets;
 };
 
+struct CallbackColumn {
+    int output = -1;
+    bool string = false;
+    bool last = false;
+};
+
 struct Batch {
     std::vector<Values> columns;
     int rows = 0;
@@ -67,8 +73,8 @@ struct Batch {
     }
 
     void reserve(const std::vector<Column>& schema, size_t capacity,
-                 const std::vector<double>& text_per_row, bool sampled) {
-        row_ends.reserve(capacity);
+                 const std::vector<double>& text_per_row, bool sampled, bool track_bytes) {
+        if (track_bytes) row_ends.reserve(capacity);
         for (size_t i = 0; i < schema.size(); ++i) {
             auto& values = columns[i];
             if (schema[i].string) {
@@ -185,18 +191,18 @@ public:
             }
             const Batch& batch = *pending[index];
             int end = begin + std::min(batch.rows - begin, n - result.rows);
-            uint64_t base = begin == 0 ? 0 : batch.row_ends[begin - 1];
             // Split or combine prefetched batches when n changes. The byte
             // target still ends at the first complete row that reaches it.
             if (byte_target) {
+                uint64_t base = begin == 0 ? 0 : batch.row_ends[begin - 1];
                 auto stop = std::lower_bound(batch.row_ends.begin() + begin,
                     batch.row_ends.begin() + end, base + byte_target - bytes);
                 if (stop != batch.row_ends.begin() + end)
                     end = static_cast<int>(stop - batch.row_ends.begin()) + 1;
+                bytes += batch.row_ends[end - 1] - base;
             }
             result.slices.push_back({&batch, begin, end});
             result.rows += end - begin;
-            bytes += batch.row_ends[end - 1] - base;
             ++index;
             begin = 0;
         }
@@ -246,9 +252,9 @@ private:
     std::condition_variable cv;
     bool schema_ready = false, requested = false, done = false;
     int requested_rows = 0;
-    int expected_columns = 0, last_selected = -1;
+    int expected_columns = 0;
     std::vector<Column> source_columns;
-    std::vector<int> source_to_output;
+    std::vector<CallbackColumn> callback_columns;
     std::unique_ptr<Batch> current, ready;
     std::vector<std::unique_ptr<Batch>> recycled;
     // Main-thread-owned batches awaiting successful conversion, including a
@@ -257,7 +263,7 @@ private:
     std::deque<std::unique_ptr<Batch>> pending;
     int pending_offset = 0;
     int batch_rows = 0;
-    uint64_t minimum_row_bytes = 8; // Row-end index, in addition to cell estimates.
+    uint64_t fixed_row_bytes = 0; // Cell estimates excluding variable-length text.
     static constexpr int sample_limit = 256;
     int sample_rows = 0, batch_sample_rows = 0;
     std::vector<uint64_t> sample_text_bytes;
@@ -294,7 +300,7 @@ private:
     }
 
     void refresh_estimate() {
-        double bytes = static_cast<double>(minimum_row_bytes - 8);
+        double bytes = static_cast<double>(fixed_row_bytes);
         for (size_t i = 0; i < columns.size(); ++i)
             if (columns[i].string) bytes += text_per_row[i] - 1;
         estimated_row_bytes.store(bytes);
@@ -336,11 +342,12 @@ private:
         bool sampled = sample_rows == sample_limit;
         if (!sampled) capacity = std::min<size_t>(capacity, sample_limit - sample_rows);
         if (byte_target) {
-            double row_bytes = sampled ? estimated_row_bytes.load() : minimum_row_bytes;
+            double row_bytes = sampled ? estimated_row_bytes.load() :
+                fixed_row_bytes + sizeof(uint64_t); // Include the row-end index when reserving.
             double fit = std::ceil(byte_target / std::max(1.0, row_bytes) * (sampled ? 1.25 : 1));
             capacity = static_cast<size_t>(std::min<double>(capacity, fit));
         }
-        current->reserve(columns, capacity, text_per_row, sampled);
+        current->reserve(columns, capacity, text_per_row, sampled, byte_target != 0);
     }
 
     void prepare_batch(std::unique_lock<std::mutex>& lock) {
@@ -357,7 +364,7 @@ private:
     }
 
     int finish_schema() {
-        source_to_output.assign(source_columns.size(), -1);
+        callback_columns.resize(source_columns.size());
         if (selected_names.empty()) {
             columns = source_columns;
         } else {
@@ -373,11 +380,16 @@ private:
                 if (!found) throw std::runtime_error("Unknown SAS column: " + name);
             }
         }
+        int last_selected = -1;
         for (size_t i = 0; i < columns.size(); ++i) {
-            source_to_output[columns[i].source_index] = static_cast<int>(i);
+            callback_columns[columns[i].source_index] = {
+                static_cast<int>(i), columns[i].string, false};
             last_selected = std::max(last_selected, columns[i].source_index);
-            minimum_row_bytes += columns[i].string ? sizeof(std::string) + 1 + 72 : 9;
+            // Preserve the decoded-size estimate used by explicit byte limits.
+            fixed_row_bytes += columns[i].string ? sizeof(std::string) + 1 + 72 :
+                sizeof(double) + sizeof(unsigned char);
         }
+        if (last_selected >= 0) callback_columns[last_selected].last = true;
         sample_text_bytes.assign(columns.size(), 0);
         text_per_row.assign(columns.size(), 1); // Includes each cell's terminator.
         std::unique_lock<std::mutex> lock(mutex);
@@ -440,18 +452,16 @@ private:
     static int value_cb(int, readstat_variable_t* variable, readstat_value_t value, void* context) {
         auto* self = static_cast<Reader*>(context);
         return self->guard([&] {
-            const int index = readstat_variable_get_index(variable);
-            const int out = self->source_to_output.at(index);
-            if (out < 0) return static_cast<int>(READSTAT_HANDLER_OK);
-            Values& values = self->current->columns[out];
-            if (self->columns[out].string) {
+            const auto& column = self->callback_columns.at(readstat_variable_get_index(variable));
+            if (column.output < 0) return static_cast<int>(READSTAT_HANDLER_OK);
+            Values& values = self->current->columns[column.output];
+            if (column.string) {
                 const char* text = readstat_string_value(value);
                 if (!text) text = "";
                 size_t length = std::strlen(text);
                 values.text.insert(values.text.end(), text, text + length + 1);
                 values.offsets.push_back(values.text.size());
-                // Keep the existing decoded-size estimate and chunk boundaries.
-                self->current->bytes += sizeof(std::string) + length + 1 + 72;
+                if (self->byte_target) self->current->bytes += length;
             } else {
                 double number;
                 if (readstat_value_is_tagged_missing(value))
@@ -459,11 +469,13 @@ private:
                 else if (readstat_value_is_system_missing(value)) number = self->missing_values[1];
                 else number = readstat_double_value(value);
                 values.numbers.push_back(number);
-                self->current->bytes += sizeof(double) + sizeof(unsigned char);
             }
-            if (index == self->last_selected) {
+            if (column.last) {
                 ++self->current->rows;
-                self->current->row_ends.push_back(self->current->bytes);
+                if (self->byte_target) {
+                    self->current->bytes += self->fixed_row_bytes;
+                    self->current->row_ends.push_back(self->current->bytes);
+                }
                 ++self->decoded;
                 if (self->sample_rows < sample_limit && self->current->rows - self->batch_sample_rows ==
                         sample_limit - self->sample_rows) {
