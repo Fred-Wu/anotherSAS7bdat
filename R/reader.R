@@ -16,7 +16,9 @@
 #'   automatically from decoded rows and uses `chunk_rows` to end each chunk.
 #' @param columns A character vector of column names, or `NULL` for all columns.
 #' @param encoding A character string specifying the source encoding, or `NULL`
-#'   to use the encoding recorded in the file.
+#'   to use the encoding recorded in the file. If no encoding is recorded,
+#'   ReadStat uses Windows-1252; the reader reports an empty encoding string
+#'   unless an explicit encoding is supplied.
 #' @param dates A logical value indicating whether to convert recognized SAS
 #'   date/time formats to R date/time classes. Dates become `Date`, datetimes
 #'   become `POSIXct` in UTC, and times become `hms` values displayed as
