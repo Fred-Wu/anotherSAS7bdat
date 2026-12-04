@@ -65,6 +65,17 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// native_arrow_outstanding_bytes
+double native_arrow_outstanding_bytes(SEXP ptr);
+RcppExport SEXP _anotherSAS7bdat_native_arrow_outstanding_bytes(SEXP ptrSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type ptr(ptrSEXP);
+    rcpp_result_gen = Rcpp::wrap(native_arrow_outstanding_bytes(ptr));
+    return rcpp_result_gen;
+END_RCPP
+}
 // native_close
 void native_close(SEXP ptr);
 RcppExport SEXP _anotherSAS7bdat_native_close(SEXP ptrSEXP) {
@@ -92,6 +103,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_anotherSAS7bdat_native_next", (DL_FUNC) &_anotherSAS7bdat_native_next, 3},
     {"_anotherSAS7bdat_native_arrow_schema", (DL_FUNC) &_anotherSAS7bdat_native_arrow_schema, 3},
     {"_anotherSAS7bdat_native_arrow_next", (DL_FUNC) &_anotherSAS7bdat_native_arrow_next, 4},
+    {"_anotherSAS7bdat_native_arrow_outstanding_bytes", (DL_FUNC) &_anotherSAS7bdat_native_arrow_outstanding_bytes, 1},
     {"_anotherSAS7bdat_native_close", (DL_FUNC) &_anotherSAS7bdat_native_close, 1},
     {"_anotherSAS7bdat_native_info", (DL_FUNC) &_anotherSAS7bdat_native_info, 1},
     {NULL, NULL, 0}

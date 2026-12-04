@@ -292,3 +292,72 @@ test_that("Arrow without Parquet support fails before opening files", {
                "arrow package must be installed with Parquet support", fixed = TRUE)
   expect_false(file.exists(output))
 })
+
+test_that("native export accounting follows buffer lifetime and is reader-local", {
+  reader <- sas7bdat_open(example_path("rle"))
+  other <- sas7bdat_open(example_path("rle"))
+  on.exit(sas7bdat_close(reader), add = TRUE)
+  on.exit(sas7bdat_close(other), add = TRUE)
+  bytes <- anotherSAS7bdat:::native_arrow_outstanding_bytes
+  tags <- rep("", nrow(sas7bdat_info(reader)$columns))
+  expect_equal(bytes(reader$ptr), 0)
+  first <- anotherSAS7bdat:::native_arrow_next(reader$ptr, 13L, TRUE, tags)
+  first_bytes <- bytes(reader$ptr)
+  expect_gt(first_bytes, 0)
+  second <- anotherSAS7bdat:::native_arrow_next(reader$ptr, 17L, TRUE, tags)
+  expect_gt(bytes(reader$ptr), first_bytes)
+  expect_equal(bytes(other$ptr), 0)
+  # Even a full GC must not release a still-reachable export.
+  gc()
+  expect_gt(bytes(reader$ptr), first_bytes)
+  rm(second)
+  gc()
+  gc()
+  expect_equal(bytes(reader$ptr), first_bytes)
+  sas7bdat_close(reader)
+  expect_equal(bytes(reader$ptr), first_bytes)
+  rm(first)
+  gc()
+  gc()
+  expect_equal(bytes(reader$ptr), 0)
+})
+
+test_that("imported Arrow buffers remain accounted for until released", {
+  skip_if_not_installed("arrow", "18.1.0")
+  reader <- sas7bdat_open(example_path("uncompressed"))
+  on.exit(sas7bdat_close(reader), add = TRUE)
+  tags <- rep("", nrow(sas7bdat_info(reader)$columns))
+  bytes <- anotherSAS7bdat:::native_arrow_outstanding_bytes
+  exported <- anotherSAS7bdat:::native_arrow_next(reader$ptr, 13L, TRUE, tags)
+  batch <- arrow::RecordBatch$import_from_c(exported$array, exported$schema)
+  expected <- as.data.frame(batch)
+  rm(exported)
+  gc()
+  gc()
+  expect_gt(bytes(reader$ptr), 0)
+  sas7bdat_close(reader)
+  expect_identical(as.data.frame(batch), expected)
+  rm(batch)
+  gc()
+  gc()
+  expect_equal(bytes(reader$ptr), 0)
+})
+
+test_that("Parquet collection uses the outstanding byte threshold", {
+  outstanding <- 256 * 1024^2 - 1
+  local_mocked_bindings(
+    native_arrow_outstanding_bytes = function(ptr) outstanding,
+    .package = "anotherSAS7bdat"
+  )
+  collect <- anotherSAS7bdat:::parquet_collect
+  reader <- list(ptr = NULL)
+  expect_null(collect(reader))
+  outstanding <- outstanding + 1
+  expect_true(is.matrix(collect(reader)))
+  # When automatic collection has released the buffers, do not collect again.
+  outstanding <- 0
+  expect_null(collect(reader))
+  expect_null(collect(reader, threshold = 1))
+  outstanding <- 1
+  expect_true(is.matrix(collect(reader, threshold = 1)))
+})

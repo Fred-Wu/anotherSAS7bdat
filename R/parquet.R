@@ -38,8 +38,10 @@
 #'
 #' Each decoded batch becomes a Parquet row group, with at most `chunk_rows`
 #' rows. An explicit `chunk_bytes` can produce smaller groups; the default
-#' `NULL` lets the row limit control batch sizes. Native output batches are
-#' released after each write; the whole dataset is never collected.
+#' `NULL` lets the row limit control batch sizes. Native output batches become
+#' eligible for release after each write. Explicit garbage collection runs when
+#' outstanding exported buffer capacity reaches 256 MiB, and on exit if buffers
+#' remain. This is a collection trigger, not a limit on total process memory.
 #'
 #' With `dates = TRUE`, recognized SAS dates become Parquet dates (days since
 #' 1970-01-01), and datetimes become UTC timestamps rounded to the nearest
@@ -113,6 +115,10 @@ sas7bdat_to_parquet <- function(path, output, chunk_rows = 100000L,
     if (!is.null(sink)) try(sink$close(), silent = TRUE)
     unlink(temporary)
     if (!is.null(progress_bar)) close(progress_bar)
+    # Also drop any batch left by an interrupted or failed write. The reader's
+    # counter remains valid after close, independently of Arrow's ownership.
+    batch <- exported <- writer <- sink <- NULL
+    parquet_collect(reader, threshold = 1)
   }, add = TRUE)
 
   info <- sas7bdat_info(reader)
@@ -143,10 +149,9 @@ sas7bdat_to_parquet <- function(path, output, chunk_rows = 100000L,
       utils::setTxtProgressBar(progress_bar, min(rows / max(1, info$rows_total), 0.99))
     }
     rm(batch, exported)
-    # These buffers are native allocations, invisible to R's allocation-driven
-    # GC trigger. Collect each consumed batch, including WriteBatch's temporary
-    # table wrapper, to bound memory independently of the number of batches.
-    invisible(gc(verbose = FALSE))
+    # Native payloads are invisible to R's allocation-driven GC. Count only
+    # buffers still owned by exports, including those awaiting finalization.
+    parquet_collect(reader)
   }
   if (rows == 0) {
     # Older Arrow readers cannot read a file with zero row groups. An empty
@@ -167,6 +172,14 @@ sas7bdat_to_parquet <- function(path, output, chunk_rows = 100000L,
   names(mapping) <- fields[nzchar(tags)]
   invisible(list(path = output, rows = rows, chunks = chunks, completed = TRUE,
                  missing_tag_columns = mapping))
+}
+
+# Full GC only when enough exported native memory remains outstanding. The
+# release callbacks also account for memory freed by automatic R collection.
+parquet_collect <- function(reader, threshold = 256 * 1024^2) {
+  if (native_arrow_outstanding_bytes(reader$ptr) >= threshold) {
+    invisible(gc(verbose = FALSE))
+  }
 }
 
 # Attach column attributes once to the writer schema. Only schema metadata is

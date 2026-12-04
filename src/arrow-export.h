@@ -4,6 +4,7 @@
 #ifndef ANOTHERSAS7BDAT_ARROW_EXPORT_H
 #define ANOTHERSAS7BDAT_ARROW_EXPORT_H
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -42,7 +43,20 @@ struct SchemaStorage {
     ~SchemaStorage() { for (auto* child : children) destroy(child); }
 };
 
+// The counter is shared with the reader, but can outlive it. Release callbacks
+// may run on other threads; they never need to access the reader or R.
+using ExportBytes = std::atomic<uint64_t>;
+struct ExportAccounting {
+    std::shared_ptr<ExportBytes> outstanding;
+    uint64_t bytes = 0;
+    ~ExportAccounting() {
+        if (outstanding) outstanding->fetch_sub(bytes, std::memory_order_relaxed);
+    }
+};
+
 struct ArrayStorage {
+    // Destroyed last, after the owned vectors and children have been freed.
+    ExportAccounting accounting;
     std::vector<uint8_t> validity;
     std::vector<int32_t> offsets, days;
     std::vector<int64_t> instants;
@@ -51,6 +65,20 @@ struct ArrayStorage {
     std::vector<const void*> buffers;
     std::vector<ArrowArray*> children;
     ~ArrayStorage() { for (auto* child : children) destroy(child); }
+
+    // Count allocated capacity, including reserved but unused payload space.
+    // Each child tracks its own buffers: an importer can move children out of
+    // the root independently of the root's lifetime.
+    void account(const std::shared_ptr<ExportBytes>& outstanding) noexcept {
+        accounting.bytes = static_cast<uint64_t>(validity.capacity()) * sizeof(uint8_t) +
+            static_cast<uint64_t>(offsets.capacity()) * sizeof(int32_t) +
+            static_cast<uint64_t>(days.capacity()) * sizeof(int32_t) +
+            static_cast<uint64_t>(instants.capacity()) * sizeof(int64_t) +
+            static_cast<uint64_t>(numbers.capacity()) * sizeof(double) +
+            static_cast<uint64_t>(text.capacity()) * sizeof(char);
+        accounting.outstanding = outstanding;
+        outstanding->fetch_add(accounting.bytes, std::memory_order_relaxed);
+    }
 };
 
 inline void release_schema(ArrowSchema* value) noexcept {
