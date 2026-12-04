@@ -1,6 +1,6 @@
 # Platform checks
 
-`R-CMD-check.yaml` runs on pushes, pull requests, and manual dispatches.
+`R-CMD-check.yaml` runs on pull requests and manual dispatches.
 All jobs fail on `R CMD check` warnings or errors and retain their check logs.
 
 | Platform | R | Compiler/runtime | Arrow |
