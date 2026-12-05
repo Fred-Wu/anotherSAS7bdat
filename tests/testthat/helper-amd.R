@@ -66,14 +66,17 @@ amd_fixture <- function(compression, layout = c("all", "ordered", "forward")) {
   text_info <- Filter(function(x) x$signature == 0xfffffffd, subheaders)[[1L]]
   text <- page[text_info$offset + seq_len(text_info$length)]
   empty <- amd_empty_data_page(source$page_size)
+  # Move the last observation page after AMD, retaining observation order.
+  # The trailing page contains real rows, not just an empty DATA marker.
+  tail <- source$pages[[length(source$pages)]]
+  middle <- source$pages[-c(1L, length(source$pages))]
 
   if (layout == "all") {
     # Remove the initial text pointer. Labels and the compression signature
     # now require fallback while the row-size subheader is being parsed.
     page[text_info$pointer + 9L] <- as.raw(1) # truncated/unused subheader
-    source$pages[[1L]] <- page
-    source$pages <- c(source$pages, list(empty,
-      amd_text_page(text, source$page_size), empty))
+    source$pages <- c(list(page), middle, list(empty,
+      amd_text_page(text, source$page_size), tail))
   } else if (layout == "forward") {
     page[text_info$pointer + 9L] <- as.raw(1)
     source$pages <- c(list(page, amd_text_page(text, source$page_size, 0)),
@@ -104,9 +107,9 @@ amd_fixture <- function(compression, layout = c("all", "ordered", "forward")) {
       }
     }
     source$pages <- c(list(page, amd_text_page(blocks[[1L]], source$page_size, 0)),
-      source$pages[-1L], list(empty,
+      middle, list(empty,
         amd_text_page(blocks[[3L]], source$page_size),
-        amd_text_page(blocks[[2L]], source$page_size), empty))
+        amd_text_page(blocks[[2L]], source$page_size), tail))
   }
   source
 }
@@ -118,7 +121,7 @@ amd_move_first_row <- function(source) {
   row <- page[sh$offset + seq_len(sh$length)]
   moved <- amd_text_page(row, source$page_size, 0)
   moved[33L] <- as.raw(6) # ROW_MOVED, followed only through a reference
-  # Insert before the trailing DATA/AMD/AMD/DATA group so it cannot change
+  # Insert before the trailing DATA/AMD/AMD/observations group so it cannot change
   # the backwards metadata scan's stopping boundary.
   before <- length(source$pages) - 4L
   source$pages <- append(source$pages, list(moved), after = before)
