@@ -80,9 +80,11 @@ with \code{sas7bdat_read()}. Arrow is needed only for this conversion function.
 Each decoded batch becomes a Parquet row group, with at most \code{chunk_rows}
 rows. An explicit \code{chunk_bytes} can produce smaller groups; the default
 \code{NULL} lets the row limit control batch sizes. Native output batches become
-eligible for release after each write. Explicit garbage collection runs when
-outstanding exported buffer capacity reaches 256 MiB, and on exit if buffers
-remain. This is a collection trigger, not a limit on total process memory.
+eligible for release after each write. Explicit garbage collection runs after
+cumulative native export-buffer capacity reaches 256 MiB, then resets the
+counter to zero. Automatic R collection does not reduce this counter. Any
+remaining count triggers collection on exit. This is a collection trigger,
+not a limit on total process memory.
 
 With \code{dates = TRUE}, recognized SAS dates become Parquet dates (days since
 1970-01-01), and datetimes become UTC timestamps rounded to the nearest

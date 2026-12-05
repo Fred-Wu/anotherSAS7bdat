@@ -5,11 +5,14 @@
 # This command assumes 0.0.9 is the current CRAN release. If archived, download
 # the official CRAN 0.0.9 source tarball and install it into cran-lib instead.
 # R CMD INSTALL --preclean --library=.work/gc-perf/head-lib .
-# Rscript tools/benchmark-outstanding-gc.R generate .work/gc-perf 1000000
-# Rscript tools/benchmark-outstanding-gc.R compare .work/gc-perf/cran-lib .work/gc-perf/head-lib .work/gc-perf 5
+# Rscript tools/benchmark-cumulative-gc.R generate .work/gc-perf 1000000
+# Rscript tools/benchmark-cumulative-gc.R compare .work/gc-perf/cran-lib .work/gc-perf/head-lib .work/gc-perf 5
 # Each paired trial uses separate R processes in alternating CRAN/head order.
 # Input generation, process startup, warm-up and output deletion are excluded.
 # Timings cover the entire public read or conversion call, including cleanup.
+# Every case uses chunk_rows = 100000L and dates = FALSE. Byte-limited cases
+# additionally set chunk_bytes = "8 MiB"; row-only cases use NULL. Parquet uses
+# Snappy, missing_tags = FALSE and progress = FALSE, with all 92 columns selected.
 args <- commandArgs(trailingOnly = TRUE)
 stopifnot(length(args) >= 2L)
 action <- args[1L]
@@ -107,11 +110,16 @@ for (i in seq_len(nrow(cases))) {
   invisible(run())
   unlink(output)
   invisible(gc())
-  seconds <- system.time(run())[["elapsed"]]
+  seconds <- system.time(result <- run())[["elapsed"]]
   unlink(output)
   samples[[i]] <- data.frame(label = label, trial = trial, fixture = cases$fixture[i],
                              mode = mode, chunk_bytes = if (is.null(target)) "NULL" else target,
-                             rows = rows, columns = 92L, seconds = seconds)
+                             chunk_rows = 100000L, rows = rows, columns = 92L,
+                             chunks = result$chunks,
+                             dates = FALSE,
+                             compression = if (mode == "parquet") "snappy" else NA_character_,
+                             missing_tags = if (mode == "parquet") FALSE else NA,
+                             seconds = seconds)
   cat(label, trial, cases$scenario[i], cases$fixture[i], seconds, "seconds\n")
 }
 write.csv(do.call(rbind, samples), args[6L], row.names = FALSE)

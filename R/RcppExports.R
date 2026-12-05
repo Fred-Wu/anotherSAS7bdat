@@ -17,8 +17,8 @@ native_arrow_next <- function(ptr, n, dates, tags) {
     .Call(`_anotherSAS7bdat_native_arrow_next`, ptr, n, dates, tags)
 }
 
-native_arrow_outstanding_bytes <- function(ptr) {
-    .Call(`_anotherSAS7bdat_native_arrow_outstanding_bytes`, ptr)
+native_arrow_allocated_bytes <- function(ptr, reset = FALSE) {
+    .Call(`_anotherSAS7bdat_native_arrow_allocated_bytes`, ptr, reset)
 }
 
 native_close <- function(ptr) {

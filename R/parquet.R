@@ -39,9 +39,11 @@
 #' Each decoded batch becomes a Parquet row group, with at most `chunk_rows`
 #' rows. An explicit `chunk_bytes` can produce smaller groups; the default
 #' `NULL` lets the row limit control batch sizes. Native output batches become
-#' eligible for release after each write. Explicit garbage collection runs when
-#' outstanding exported buffer capacity reaches 256 MiB, and on exit if buffers
-#' remain. This is a collection trigger, not a limit on total process memory.
+#' eligible for release after each write. Explicit garbage collection runs after
+#' cumulative native export-buffer capacity reaches 256 MiB, then resets the
+#' counter to zero. Automatic R collection does not reduce this counter. Any
+#' remaining count triggers collection on exit. This is a collection trigger,
+#' not a limit on total process memory.
 #'
 #' With `dates = TRUE`, recognized SAS dates become Parquet dates (days since
 #' 1970-01-01), and datetimes become UTC timestamps rounded to the nearest
@@ -115,8 +117,8 @@ sas7bdat_to_parquet <- function(path, output, chunk_rows = 100000L,
     if (!is.null(sink)) try(sink$close(), silent = TRUE)
     unlink(temporary)
     if (!is.null(progress_bar)) close(progress_bar)
-    # Also drop any batch left by an interrupted or failed write. The reader's
-    # counter remains valid after close, independently of Arrow's ownership.
+    # Also drop any batch left by an interrupted or failed write. The cumulative
+    # counter remains available after closing the reader.
     batch <- exported <- writer <- sink <- NULL
     parquet_collect(reader, threshold = 1)
   }, add = TRUE)
@@ -149,8 +151,8 @@ sas7bdat_to_parquet <- function(path, output, chunk_rows = 100000L,
       utils::setTxtProgressBar(progress_bar, min(rows / max(1, info$rows_total), 0.99))
     }
     rm(batch, exported)
-    # Native payloads are invisible to R's allocation-driven GC. Count only
-    # buffers still owned by exports, including those awaiting finalization.
+    # Count every exported buffer allocation since the last explicit collection,
+    # even if automatic R collection has already released its buffers.
     parquet_collect(reader)
   }
   if (rows == 0) {
@@ -174,11 +176,12 @@ sas7bdat_to_parquet <- function(path, output, chunk_rows = 100000L,
                  missing_tag_columns = mapping))
 }
 
-# Full GC only when enough exported native memory remains outstanding. The
-# release callbacks also account for memory freed by automatic R collection.
+# Collect after 256 MiB of cumulative export capacity, then start a new interval.
+# Automatic R collection and Arrow buffer release do not reset the counter.
 parquet_collect <- function(reader, threshold = 256 * 1024^2) {
-  if (native_arrow_outstanding_bytes(reader$ptr) >= threshold) {
+  if (native_arrow_allocated_bytes(reader$ptr) >= threshold) {
     invisible(gc(verbose = FALSE))
+    invisible(native_arrow_allocated_bytes(reader$ptr, reset = TRUE))
   }
 }
 

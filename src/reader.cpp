@@ -136,8 +136,8 @@ public:
     std::atomic<double> estimated_row_bytes{0};
     std::atomic<bool> cancelled{false};
     bool closed = false; // Main thread only.
-    std::shared_ptr<sas_arrow::ExportBytes> arrow_bytes =
-        std::make_shared<sas_arrow::ExportBytes>(0);
+    // Main thread only. Buffer release never reduces this cumulative count.
+    uint64_t arrow_allocated_bytes = 0;
 
     Reader(std::string p, std::vector<std::string> names, std::string enc, double bytes)
         : path(std::move(p)), encoding(std::move(enc)), selected_names(std::move(names)),
@@ -704,7 +704,7 @@ sas_arrow::Owner<ArrowArray> arrow_column(Reader& reader, const Delivery& delive
     else if (format == "tsu:UTC") storage.buffers = {validity, storage.instants.data()};
     else storage.buffers = {validity, storage.numbers.data()};
     sas_arrow::finish(*result);
-    storage.account(reader.arrow_bytes);
+    reader.arrow_allocated_bytes += storage.allocated_bytes();
     return result;
 }
 
@@ -845,8 +845,11 @@ SEXP native_arrow_next(SEXP ptr, int n, bool dates, std::vector<std::string> tag
 }
 
 // [[Rcpp::export]]
-double native_arrow_outstanding_bytes(SEXP ptr) {
-    return static_cast<double>(get_reader(ptr).arrow_bytes->load(std::memory_order_relaxed));
+double native_arrow_allocated_bytes(SEXP ptr, bool reset = false) {
+    Reader& reader = get_reader(ptr);
+    const auto bytes = reader.arrow_allocated_bytes;
+    if (reset) reader.arrow_allocated_bytes = 0;
+    return static_cast<double>(bytes);
 }
 
 // [[Rcpp::export]]
