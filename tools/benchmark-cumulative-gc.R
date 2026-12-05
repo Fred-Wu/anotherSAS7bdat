@@ -10,7 +10,7 @@
 # Each paired trial uses separate R processes in alternating CRAN/head order.
 # Input generation, process startup, warm-up and output deletion are excluded.
 # Timings cover the entire public read or conversion call, including cleanup.
-# Every case uses chunk_rows = 100000L and dates = FALSE. Byte-limited cases
+# Every case uses chunk_rows = 100000L and dates = TRUE. Byte-limited cases
 # additionally set chunk_bytes = "8 MiB"; row-only cases use NULL. Parquet uses
 # Snappy, missing_tags = FALSE and progress = FALSE, with all 92 columns selected.
 # To isolate numeric transfer with the same ReadStat and cumulative GC policy:
@@ -124,11 +124,11 @@ for (i in seq_len(nrow(cases))) {
   output <- tempfile(tmpdir = directory, fileext = ".parquet")
   run <- function() {
     result <- if (mode == "read") {
-      sas7bdat_read(path, chunk_rows = 100000L, chunk_bytes = target, dates = FALSE,
+      sas7bdat_read(path, chunk_rows = 100000L, chunk_bytes = target, dates = TRUE,
                    callback = function(chunk) invisible(NULL))
     } else {
       parquet(path, output, chunk_rows = 100000L, chunk_bytes = target,
-                         dates = FALSE, missing_tags = FALSE, compression = "snappy",
+                         dates = TRUE, missing_tags = FALSE, compression = "snappy",
                          progress = FALSE)
     }
     stopifnot(result$completed, result$rows == rows)
@@ -144,7 +144,7 @@ for (i in seq_len(nrow(cases))) {
                              mode = mode, chunk_bytes = if (is.null(target)) "NULL" else target,
                              chunk_rows = 100000L, rows = rows, columns = 92L,
                              chunks = result$chunks,
-                             dates = FALSE,
+                             dates = TRUE,
                              compression = if (mode == "parquet") "snappy" else NA_character_,
                              missing_tags = if (mode == "parquet") FALSE else NA,
                              seconds = seconds)
