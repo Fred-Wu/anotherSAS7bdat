@@ -1,10 +1,47 @@
-# anotherSAS7bdat 0.0.9
+# anotherSAS7bdat 0.1.0
 
-* Updated bundled ReadStat to upstream commit `0fc1b47` (2026-11-26),
-  including deleted-row bitmap and format bounds fixes, RDC row-buffer reuse,
-  and the standalone RDC codec. SAS formats now use upstream's canonical
-  trailing dot when applicable. Files without a recorded encoding are decoded
-  as Windows-1252 unless overridden; their encoding metadata is empty.
+## Added
+
+* Added README guidance for choosing Parquet chunk settings from the latest
+  recorded benchmark, and installation instructions for R-universe builds.
+
+## Changed
+
+* Updated bundled ReadStat. See the
+  [ReadStat changelog](https://github.com/WizardMac/ReadStat/blob/dev/NEWS)
+  for upstream changes.
+
+* Locally modified ReadStat's `readstat_sas7bdat_read.c`
+  to search later pages, including AMD pages, only when a required text
+  block is missing.
+  `sas7bdat_open()` now stops its initial metadata scan at the first page
+  containing observations. Previously, it continued through pages containing
+  both metadata and observations and searched backwards from the end of the
+  file for additional text metadata, even when the required column names,
+  labels, and formats were already available. This reduces the delay before
+  `sas7bdat_read()` delivers its first chunk or `sas7bdat_to_parquet()` starts
+  converting data (#14).
+
+  Corruption in later pages may now be reported during reading. Opening a
+  file does not validate unread or unused metadata.
+
+* `sas7bdat_to_parquet()` now triggers garbage collection after at least
+  256 MiB of native Arrow export-buffer capacity has been allocated across
+  batches. The threshold is checked after each batch is written, replacing
+  collection after every batch and reducing overhead for small batches (#13).
+
+## Fixed
+
+* Fixed a package test failure with newer haven versions, which attach
+  `haven_meta` metadata to columns returned by `haven::read_sas()`. The
+  missing-value byte comparison now strips attributes from both vectors
+  before calling `writeBin()`, avoiding "can only write vector objects"
+  (@hadley, #4, #15).
+
+* Improved error handling and cleanup when SAS text metadata is too large
+  or memory allocation fails.
+
+# anotherSAS7bdat 0.0.9
 
 * Fixed date and datetime conversion on macOS so missing values and SAS
   special missing codes are preserved exactly.

@@ -1,0 +1,67 @@
+name: Release
+run-name: Release ${{ github.ref_name }}
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.release.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch main
+        run: git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+      - name: Test release guards and note selection
+        run: node --test tools/prepare-release.test.cjs
+      - name: Validate source and release notes
+        id: release
+        run: node tools/prepare-release.cjs
+
+  check:
+    needs: prepare
+    if: needs.prepare.outputs.publish == 'true'
+    uses: ./.github/workflows/R-CMD-check.yaml
+
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Refresh main before publishing
+        run: git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+      - name: Prepare release notes
+        id: release
+        run: node tools/prepare-release.cjs
+      - name: Update development tag
+        if: steps.release.outputs.publish == 'true' && steps.release.outputs.tag == 'development'
+        run: |
+          git tag --force development HEAD
+          git push origin +refs/tags/development:refs/tags/development
+      - name: Publish GitHub release
+        if: steps.release.outputs.publish == 'true'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.release.outputs.tag }}
+          name: ${{ steps.release.outputs.name }}
+          body_path: ${{ steps.release.outputs.notes }}
+          prerelease: ${{ steps.release.outputs.prerelease }}
+          make_latest: ${{ steps.release.outputs.latest }}
