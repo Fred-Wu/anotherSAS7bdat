@@ -6,7 +6,7 @@
 # the official CRAN 0.0.9 source tarball and install it into cran-lib instead.
 # R CMD INSTALL --preclean --library=.work/gc-perf/head-lib .
 # Rscript tools/benchmark-cumulative-gc.R generate .work/gc-perf 1000000
-# Rscript tools/benchmark-cumulative-gc.R compare .work/gc-perf/cran-lib .work/gc-perf/head-lib .work/gc-perf 3
+# Rscript tools/benchmark-cumulative-gc.R compare .work/gc-perf/cran-lib .work/gc-perf/head-lib .work/gc-perf 5
 # Each paired trial uses separate R processes in alternating CRAN/head order.
 # Input generation, process startup, warm-up and output deletion are excluded.
 # Timings cover the entire public read or conversion call, including cleanup.
