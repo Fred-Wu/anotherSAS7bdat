@@ -192,22 +192,36 @@ static readstat_error_t sas7bdat_parse_column_text_subheader(const char *subhead
         retval = READSTAT_ERROR_PARSE;
         goto cleanup;
     }
-    ctx->text_blob_count++;
-    ctx->text_blobs = readstat_realloc(ctx->text_blobs, ctx->text_blob_count * sizeof(char *));
-    ctx->text_blob_lengths = readstat_realloc(ctx->text_blob_lengths,
-            ctx->text_blob_count * sizeof(ctx->text_blob_lengths[0]));
-    if (ctx->text_blobs == NULL || ctx->text_blob_lengths == NULL) {
+    /* anotherSAS7bdat: keep existing allocations reachable on failure, and
+     * publish the new count only after its blob has been initialised. */
+    size_t count = (size_t)ctx->text_blob_count + 1;
+    if (count > INT_MAX || count > SIZE_MAX / sizeof(char *) ||
+            count > SIZE_MAX / sizeof(size_t)) {
         retval = READSTAT_ERROR_MALLOC;
         goto cleanup;
     }
+    char **text_blobs = readstat_realloc(ctx->text_blobs, count * sizeof(char *));
+    if (text_blobs == NULL) {
+        retval = READSTAT_ERROR_MALLOC;
+        goto cleanup;
+    }
+    ctx->text_blobs = text_blobs;
+    size_t *text_blob_lengths = readstat_realloc(ctx->text_blob_lengths,
+            count * sizeof(ctx->text_blob_lengths[0]));
+    if (text_blob_lengths == NULL) {
+        retval = READSTAT_ERROR_MALLOC;
+        goto cleanup;
+    }
+    ctx->text_blob_lengths = text_blob_lengths;
 
     if ((blob = readstat_malloc(len-signature_len)) == NULL) {
         retval = READSTAT_ERROR_MALLOC;
         goto cleanup;
     }
     memcpy(blob, subheader+signature_len, len-signature_len);
-    ctx->text_blob_lengths[ctx->text_blob_count-1] = len-signature_len;
-    ctx->text_blobs[ctx->text_blob_count-1] = blob;
+    ctx->text_blob_lengths[ctx->text_blob_count] = len-signature_len;
+    ctx->text_blobs[ctx->text_blob_count] = blob;
+    ctx->text_blob_count++;
 
 cleanup:
     return retval;

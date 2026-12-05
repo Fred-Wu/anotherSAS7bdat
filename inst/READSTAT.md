@@ -26,9 +26,15 @@ page buffer and saved file position protect the active parser during fallback.
 Reference-index and bounds validation, including zero-length references,
 remain unchanged. No row decoding or date/time conversion logic is changed.
 
-Pages no longer visited during metadata setup are validated when consumed by
-the normal reader. Corruption there can therefore be reported later; stopping
-early does not validate unread pages. Opening is not a whole-file validation.
+Pages skipped during metadata setup undergo normal structural and observation
+validation when consumed. Unreferenced text metadata may remain unvalidated
+even after all observations have been read. Corruption can therefore be
+reported later; stopping early does not validate unread pages. Opening is not
+a whole-file validation.
+
+Text-block allocation preserves owned pointers if allocation fails and updates
+the block count only after the new entry is initialised, so error cleanup never
+frees an uninitialised entry or loses an existing allocation.
 
 The C++ adapter calls native libiconv entry points on its worker thread, never
 the R API wrappers Riconv_open/Riconv/Riconv_close. On Windows the raw libiconv

@@ -11,6 +11,19 @@ output and malformed references. Opening-I/O assertions check that complete
 initial metadata avoids scanning the rest of the file. These tests run in the
 existing matrix; only Parquet assertions are skipped in the no-Parquet job.
 
+Small synthetic fixtures additionally cover all four combinations of 32/64-bit
+and little/big-endian SAS layouts, including the distinct 64-bit big-endian
+subheader signatures. They compare initial text with forward and backward AMD
+placement, verify R metadata and Parquet output, and require missing AMD text
+to fail. These correctness tests do not run performance benchmarks.
+
+The standalone allocation-failure regression can be run from the repository
+root with `Rscript tools/test-readstat-text-allocation.R` and a GCC-compatible
+C compiler on `PATH` (`CC` can select Clang). It exercises the bundled parser
+with each text-block allocation failing, both before and after existing blocks,
+and checks safe cleanup, preserved contents and successful retries. This native
+harness is separate from `R CMD check` and is not run by the hosted matrix.
+
 | Platform | R | Compiler/runtime | Arrow |
 | --- | --- | --- | --- |
 | Debian (R-hub `debian-clang` image) | devel | GCC/libstdc++ and Clang 23/libc++ | Parquet |
