@@ -35,14 +35,18 @@
 #' values remain in native buffers. The persistent SAS reader, column selection,
 #' UTF-8 decoding, adaptive buffer sizing, and bounded read-ahead are shared
 #' with `sas7bdat_read()`. Arrow is needed only for this conversion function.
+#' Complete native batches transfer unchanged numeric buffers to Arrow without
+#' copying their payload. Partial or combined batches and converted date/time
+#' buffers use copies; character values still use Arrow string buffers.
 #'
 #' Each decoded batch becomes a Parquet row group, with at most `chunk_rows`
 #' rows. An explicit `chunk_bytes` can produce smaller groups; the default
 #' `NULL` lets the row limit control batch sizes. Native output batches become
 #' eligible for release after each write. Explicit garbage collection runs after
 #' cumulative native export-buffer capacity reaches 256 MiB, then resets the
-#' counter to zero. Automatic R collection does not reduce this counter. Any
-#' remaining count triggers collection on exit. This is a collection trigger,
+#' counter to zero. Automatic R collection does not reduce this counter.
+#' Transferred numeric capacity counts once when ownership moves to Arrow.
+#' Any remaining count triggers collection on exit. This is a collection trigger,
 #' not a limit on total process memory.
 #'
 #' With `dates = TRUE`, recognized SAS dates become Parquet dates (days since

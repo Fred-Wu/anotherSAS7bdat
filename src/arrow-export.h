@@ -144,6 +144,37 @@ inline void finalize_schema(SEXP ptr) {
     destroy(static_cast<ArrowSchema*>(R_ExternalPtrAddr(ptr)));
     R_ClearExternalPtr(ptr);
 }
+// Allocate and protect all R-side handles before preparing the native
+// export. The empty handles are safe to finalize on any preparation failure.
+// No C++ owners are created inside the R unwind-protected callback.
+inline SEXP prepare_export() {
+    return Rcpp::unwindProtect([]() -> SEXP {
+        SEXP result = PROTECT(Rf_allocVector(VECSXP, 3));
+        SEXP array_ptr = PROTECT(R_MakeExternalPtr(nullptr, R_NilValue, R_NilValue));
+        R_RegisterCFinalizerEx(array_ptr, finalize_array, TRUE);
+        SET_VECTOR_ELT(result, 0, array_ptr);
+        SEXP schema_ptr = PROTECT(R_MakeExternalPtr(nullptr, R_NilValue, R_NilValue));
+        R_RegisterCFinalizerEx(schema_ptr, finalize_schema, TRUE);
+        SET_VECTOR_ELT(result, 1, schema_ptr);
+
+        SEXP stats = PROTECT(Rf_allocVector(REALSXP, 3));
+        SEXP stat_names = PROTECT(Rf_allocVector(STRSXP, 3));
+        SET_STRING_ELT(stat_names, 0, Rf_mkChar("columns"));
+        SET_STRING_ELT(stat_names, 1, Rf_mkChar("bytes"));
+        SET_STRING_ELT(stat_names, 2, Rf_mkChar("capacity_bytes"));
+        Rf_setAttrib(stats, R_NamesSymbol, stat_names);
+        SET_VECTOR_ELT(result, 2, stats);
+
+        SEXP names = PROTECT(Rf_allocVector(STRSXP, 3));
+        SET_STRING_ELT(names, 0, Rf_mkChar("array"));
+        SET_STRING_ELT(names, 1, Rf_mkChar("schema"));
+        SET_STRING_ELT(names, 2, Rf_mkChar("numeric_transfer"));
+        Rf_setAttrib(result, R_NamesSymbol, names);
+        UNPROTECT(6);
+        return result;
+    });
+}
+
 inline Rcpp::RObject export_array(Owner<ArrowArray> value) {
     Rcpp::RObject ptr(R_MakeExternalPtr(value.get(), R_NilValue, R_NilValue));
     R_RegisterCFinalizerEx(ptr, finalize_array, TRUE);

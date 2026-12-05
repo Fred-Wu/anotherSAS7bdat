@@ -13,8 +13,8 @@ native_arrow_schema <- function(ptr, dates, tags) {
     .Call(`_anotherSAS7bdat_native_arrow_schema`, ptr, dates, tags)
 }
 
-native_arrow_next <- function(ptr, n, dates, tags) {
-    .Call(`_anotherSAS7bdat_native_arrow_next`, ptr, n, dates, tags)
+native_arrow_next <- function(ptr, n, dates, tags, copy_only = FALSE) {
+    .Call(`_anotherSAS7bdat_native_arrow_next`, ptr, n, dates, tags, copy_only)
 }
 
 native_arrow_allocated_bytes <- function(ptr, reset = FALSE) {
