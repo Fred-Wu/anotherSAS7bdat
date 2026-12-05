@@ -1,5 +1,10 @@
 # anotherSAS7bdat
 
+[![CRAN version](https://www.r-pkg.org/badges/version/anotherSAS7bdat)](https://cran.r-project.org/package=anotherSAS7bdat)
+[![R-universe version](https://fred-wu.r-universe.dev/badges/anotherSAS7bdat)](https://fred-wu.r-universe.dev/anotherSAS7bdat)
+[![CRAN downloads](https://cranlogs.r-pkg.org/badges/grand-total/anotherSAS7bdat)](https://cran.r-project.org/package=anotherSAS7bdat)
+[![R-CMD-check](https://github.com/Fred-Wu/anotherSAS7bdat/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/Fred-Wu/anotherSAS7bdat/actions/workflows/R-CMD-check.yaml)
+
 ## Overview
 
 anotherSAS7bdat reads SAS `.sas7bdat` files into R in configurable chunks using
