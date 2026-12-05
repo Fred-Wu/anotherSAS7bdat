@@ -52,8 +52,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // native_arrow_next
-SEXP native_arrow_next(SEXP ptr, int n, bool dates, std::vector<std::string> tags, bool copy_only);
-RcppExport SEXP _anotherSAS7bdat_native_arrow_next(SEXP ptrSEXP, SEXP nSEXP, SEXP datesSEXP, SEXP tagsSEXP, SEXP copy_onlySEXP) {
+SEXP native_arrow_next(SEXP ptr, int n, bool dates, std::vector<std::string> tags);
+RcppExport SEXP _anotherSAS7bdat_native_arrow_next(SEXP ptrSEXP, SEXP nSEXP, SEXP datesSEXP, SEXP tagsSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -61,8 +61,7 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< int >::type n(nSEXP);
     Rcpp::traits::input_parameter< bool >::type dates(datesSEXP);
     Rcpp::traits::input_parameter< std::vector<std::string> >::type tags(tagsSEXP);
-    Rcpp::traits::input_parameter< bool >::type copy_only(copy_onlySEXP);
-    rcpp_result_gen = Rcpp::wrap(native_arrow_next(ptr, n, dates, tags, copy_only));
+    rcpp_result_gen = Rcpp::wrap(native_arrow_next(ptr, n, dates, tags));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -104,7 +103,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_anotherSAS7bdat_native_open", (DL_FUNC) &_anotherSAS7bdat_native_open, 5},
     {"_anotherSAS7bdat_native_next", (DL_FUNC) &_anotherSAS7bdat_native_next, 3},
     {"_anotherSAS7bdat_native_arrow_schema", (DL_FUNC) &_anotherSAS7bdat_native_arrow_schema, 3},
-    {"_anotherSAS7bdat_native_arrow_next", (DL_FUNC) &_anotherSAS7bdat_native_arrow_next, 5},
+    {"_anotherSAS7bdat_native_arrow_next", (DL_FUNC) &_anotherSAS7bdat_native_arrow_next, 4},
     {"_anotherSAS7bdat_native_arrow_allocated_bytes", (DL_FUNC) &_anotherSAS7bdat_native_arrow_allocated_bytes, 2},
     {"_anotherSAS7bdat_native_close", (DL_FUNC) &_anotherSAS7bdat_native_close, 1},
     {"_anotherSAS7bdat_native_info", (DL_FUNC) &_anotherSAS7bdat_native_info, 1},
