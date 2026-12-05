@@ -10,7 +10,7 @@ OBJECTS = RcppExports.o reader.o \
   readstat/readstat_parser.o readstat/readstat_value.o \
   readstat/readstat_variable.o readstat/readstat_writer.o \
   readstat/sas/readstat_sas.o readstat/sas/readstat_sas7bdat_read.o \
-  readstat/sas/readstat_sas_rle.o
+  readstat/sas/readstat_sas_rle.o readstat/sas/readstat_sas_rdc.o
 
 all: $(SHLIB)
 

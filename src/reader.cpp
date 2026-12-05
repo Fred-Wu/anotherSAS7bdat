@@ -406,6 +406,8 @@ private:
         return self->guard([&] {
             self->total_rows = metadata->row_count;
             self->expected_columns = static_cast<int>(metadata->var_count);
+            // ReadStat reports NULL when the header does not specify an
+            // encoding. Keep the public metadata field a character string.
             self->file_encoding = metadata->file_encoding ? metadata->file_encoding : "";
             self->table_name = metadata->table_name ? metadata->table_name : "";
             self->file_label = metadata->file_label ? metadata->file_label : "";

@@ -1,12 +1,16 @@
 ReadStat SAS reader sources in src/readstat/ are bundled from:
 
 https://github.com/WizardMac/ReadStat
-Commit: 78bb8a9419e9aa505746bdb5c71683a203da53e7
-Retrieved: 2026-09-07
+Commit: 0fc1b47a6728ad9f195f535bf9192e0da20e6895
+Retrieved: 2026-12-05
 
 The MIT license is reproduced in LICENSE.ReadStat. Only the SAS7BDAT reader
 and required common sources are compiled. The common SAS source references
 writer utilities, so readstat_writer.c is also included; no write API is exposed.
+RDC decompression now resides in upstream sas/readstat_sas_rdc.c, which is
+compiled alongside the RLE codec. The codec's compression functions are not
+exposed through the package. The upstream readstat_strings.h header is also
+included as required by the common SAS source.
 
 Local modification: sas/readstat_sas7bdat_read.c rejects physical observation
 counts above INT_MAX immediately after decoding the count, before upstream
