@@ -18,8 +18,10 @@ counts above INT_MAX immediately after decoding the count, before upstream
 This first version supports files larger than 4 GiB, but does not claim support
 for more than 2,147,483,647 physical observations.
 
-The SAS7BDAT reader rejects a header declaring zero pages before starting
-the metadata scan. A zero-row table still has a page describing its columns.
+Before scanning metadata, the SAS7BDAT reader checks that the file contains
+at least one declared page and enough bytes for every declared page. It uses
+the file size already obtained at open. A zero-row table still has a page
+describing its columns.
 
 Text metadata is collected on demand. The initial forward scan collects all
 text blocks on the first observation-bearing page and then stops. A missing

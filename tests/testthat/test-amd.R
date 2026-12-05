@@ -22,6 +22,41 @@ test_that("Parquet conversion rejects a zero page count before publishing output
   expect_false(file.exists(output))
 })
 
+test_that("the reader requires every declared page even when all observations are present", {
+  source <- amd_source("rle")
+  trailing_page <- amd_empty_data_page(source$page_size)
+  path <- tempfile(fileext = ".sas7bdat")
+  on.exit(unlink(path))
+
+  # All 120 observations precede this final, empty DATA page.
+  last <- length(source$pages) + 1L
+  for (bytes in c(0L, source$page_size - 1L)) {
+    source$pages[[last]] <- trailing_page[seq_len(bytes)]
+    amd_write(source, path)
+    expect_error(sas7bdat_open(path), "Unable to read")
+    expect_error(sas7bdat_read(path, callback = invisible), "Unable to read")
+  }
+
+  # Bytes after the declared pages are allowed.
+  for (extra in 0:1) {
+    source$pages[[last]] <- c(trailing_page, raw(extra))
+    amd_write(source, path)
+    expect_equal(sas7bdat_read(path, callback = invisible)$rows, 120)
+  }
+})
+
+test_that("Parquet conversion rejects a missing trailing page before publishing output", {
+  skip_if_not_installed("arrow", "18.1.0")
+  skip_if_not(arrow::arrow_with_parquet())
+  source <- amd_source("rle")
+  path <- amd_write(source, page_count = length(source$pages) + 1L)
+  output <- tempfile(fileext = ".parquet")
+  on.exit(unlink(c(path, output)))
+
+  expect_error(sas7bdat_to_parquet(path, output, progress = FALSE), "Unable to read")
+  expect_false(file.exists(output))
+})
+
 test_that("opening stops at observation pages when initial text is complete", {
   for (compression in c("uncompressed", "rle", "rdc")) {
     source <- amd_source(compression)
