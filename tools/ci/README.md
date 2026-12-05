@@ -3,31 +3,9 @@
 `R-CMD-check.yaml` runs on pull requests and manual dispatches.
 All jobs fail on `R CMD check` warnings or errors and retain their check logs.
 
-The package tests include on-demand AMD metadata fixtures derived from the
-bundled uncompressed, RLE and RDC files. They relocate text into later forward
-pages and multiple AMD pages, including trailing data pages, and check text
-ordering, R values and attributes, date/time conversion, missing tags, Parquet
-output and malformed references. Opening-I/O assertions check that complete
-initial metadata avoids scanning the rest of the file. These tests run in the
-existing matrix; only Parquet assertions are skipped in the no-Parquet job.
-Reader and Parquet tests also check that a zero-page header fails even when
-observation pages are present, while genuine zero-row tables retain their schema.
-
-Small synthetic fixtures additionally cover all four combinations of 32/64-bit
-and little/big-endian SAS layouts, including the distinct 64-bit big-endian
-subheader signatures. They compare initial text with forward and backward AMD
-placement, verify R metadata and Parquet output, and require missing AMD text
-to fail. These correctness tests do not run performance benchmarks.
-
-The standalone allocation-failure regression can be run from the repository
-root with `Rscript tools/test-readstat-text-allocation.R` and a GCC-compatible
-C compiler on `PATH` (`CC` can select Clang). It exercises the bundled parser
-with each text-block allocation failing, both before and after existing blocks,
-and checks safe cleanup, preserved contents and successful retries. It also
-uses the real bundled allocator to verify growth to its 16 MiB limit, rejection
-above the limit before either array is reallocated, and cleanup after repeated
-rejections. This native harness runs separately from `R CMD check` in the
-release/oldrel hosted jobs on Linux, Windows and macOS (Intel and ARM).
+Release and oldrel jobs also check ReadStat text allocation and cleanup.
+Run `Rscript tools/test-readstat-text-allocation.R` from the repository root
+with GCC on `PATH`, or set `CC` to Clang.
 
 | Platform | R | Compiler/runtime | Arrow |
 | --- | --- | --- | --- |

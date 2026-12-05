@@ -18,34 +18,13 @@ counts above INT_MAX immediately after decoding the count, before upstream
 This first version supports files larger than 4 GiB, but does not claim support
 for more than 2,147,483,647 physical observations.
 
-The SAS7BDAT reader requires at least one declared page. A zero-row table
-still has a page describing its columns.
+The reader searches later pages, including AMD pages, when a required text
+block is missing. It preserves ReadStat's text-block order and retains
+existing blocks for cleanup if allocation fails.
 
-Text metadata is collected on demand. The initial forward scan collects all
-text blocks on the first observation-bearing page and then stops. A missing
-text-block reference completes the remaining legacy forward scan followed by
-the legacy backward scan once, preserving text-block ordering. A separate
-page buffer and saved file position protect the active parser during fallback.
-If the final declared page is short, the reader checks the two-byte page
-type against the same rules used by upstream's metadata scan. A missing type
-or an incomplete metadata page fails at open. A DATA or COMP page may be
-short if its body is never needed. Row decoding still requires every page
-it reads to be complete. This check uses the file size obtained at open
-and only seeks to the page type when the final page is partial.
-Reference-index and bounds validation, including zero-length references,
-remain unchanged. No row decoding or date/time conversion logic is changed.
-
-Pages skipped during metadata setup undergo normal structural and observation
-validation when consumed. Unreferenced text metadata may remain unvalidated
-even after all observations have been read. Corruption can therefore be
-reported later; stopping early does not validate unread pages. Opening is not
-a whole-file validation.
-
-Text-block allocation preserves owned pointers if allocation fails and updates
-the block count only after the new entry is initialised, so error cleanup never
-frees an uninitialised entry or loses an existing allocation. Both metadata
-arrays are checked against the bundled allocator's 16 MiB limit before either
-is grown, since an oversized ReadStat reallocation frees its original pointer.
+Opening requires at least one declared page and a readable type for the final
+page. A final metadata page must be complete. A final DATA or COMP page may
+be short if its body is unused. Reading observations requires a complete page.
 
 The C++ adapter calls native libiconv entry points on its worker thread, never
 the R API wrappers Riconv_open/Riconv/Riconv_close. On Windows the raw libiconv
