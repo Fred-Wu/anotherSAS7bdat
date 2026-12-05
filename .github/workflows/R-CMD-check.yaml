@@ -26,6 +26,8 @@ jobs:
           # Use CRAN's native macOS/Windows binaries directly. A stale P3M
           # Arrow index can point to a binary that is no longer downloadable.
           use-public-rspm: ${{ runner.os == 'Linux' }}
+      - name: Check ReadStat allocation limits and cleanup
+        run: Rscript tools/test-readstat-text-allocation.R
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           extra-packages: any::rcmdcheck

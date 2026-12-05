@@ -75,6 +75,10 @@ typedef struct sas7bdat_ctx_s {
     size_t        *text_blob_lengths;
     char         **text_blobs;
 
+    int64_t        last_examined_page_pass1;
+    int            metadata_forward_complete;
+    int            metadata_scan_complete;
+
     int            col_names_count;
     int            col_attrs_count;
     int            col_formats_count;
@@ -154,7 +158,14 @@ static sas_text_ref_t sas7bdat_parse_text_ref(const char *data, sas7bdat_ctx_t *
     return ref;
 }
 
+static readstat_error_t sas7bdat_complete_metadata_scan(sas7bdat_ctx_t *ctx);
+
 static readstat_error_t sas7bdat_copy_text_ref(char *out_buffer, size_t out_buffer_len, sas_text_ref_t text_ref, sas7bdat_ctx_t *ctx) {
+    if (text_ref.index >= ctx->text_blob_count && !ctx->metadata_scan_complete) {
+        readstat_error_t retval = sas7bdat_complete_metadata_scan(ctx);
+        if (retval != READSTAT_OK)
+            return retval;
+    }
     if (text_ref.index >= ctx->text_blob_count)
         return READSTAT_ERROR_PARSE;
     
@@ -181,22 +192,39 @@ static readstat_error_t sas7bdat_parse_column_text_subheader(const char *subhead
         retval = READSTAT_ERROR_PARSE;
         goto cleanup;
     }
-    ctx->text_blob_count++;
-    ctx->text_blobs = readstat_realloc(ctx->text_blobs, ctx->text_blob_count * sizeof(char *));
-    ctx->text_blob_lengths = readstat_realloc(ctx->text_blob_lengths,
-            ctx->text_blob_count * sizeof(ctx->text_blob_lengths[0]));
-    if (ctx->text_blobs == NULL || ctx->text_blob_lengths == NULL) {
+    /* anotherSAS7bdat: keep existing allocations reachable on failure, and
+     * publish the new count only after its blob has been initialised. */
+    size_t count = (size_t)ctx->text_blob_count + 1;
+    /* Match the 16 MiB limit in readstat_malloc.c before either realloc:
+     * readstat_realloc frees the original pointer for oversized requests. */
+    const size_t max_text_array_size = 0x1000000;
+    if (count > INT_MAX || count > max_text_array_size / sizeof(char *) ||
+            count > max_text_array_size / sizeof(size_t)) {
         retval = READSTAT_ERROR_MALLOC;
         goto cleanup;
     }
+    char **text_blobs = readstat_realloc(ctx->text_blobs, count * sizeof(char *));
+    if (text_blobs == NULL) {
+        retval = READSTAT_ERROR_MALLOC;
+        goto cleanup;
+    }
+    ctx->text_blobs = text_blobs;
+    size_t *text_blob_lengths = readstat_realloc(ctx->text_blob_lengths,
+            count * sizeof(ctx->text_blob_lengths[0]));
+    if (text_blob_lengths == NULL) {
+        retval = READSTAT_ERROR_MALLOC;
+        goto cleanup;
+    }
+    ctx->text_blob_lengths = text_blob_lengths;
 
     if ((blob = readstat_malloc(len-signature_len)) == NULL) {
         retval = READSTAT_ERROR_MALLOC;
         goto cleanup;
     }
     memcpy(blob, subheader+signature_len, len-signature_len);
-    ctx->text_blob_lengths[ctx->text_blob_count-1] = len-signature_len;
-    ctx->text_blobs[ctx->text_blob_count-1] = blob;
+    ctx->text_blob_lengths[ctx->text_blob_count] = len-signature_len;
+    ctx->text_blobs[ctx->text_blob_count] = blob;
+    ctx->text_blob_count++;
 
 cleanup:
     return retval;
@@ -969,7 +997,8 @@ static int sas7bdat_is_moved_row(unsigned char compression) {
 }
 
 /* First, extract column text */
-static readstat_error_t sas7bdat_parse_page_pass1(const char *page, size_t page_size, sas7bdat_ctx_t *ctx) {
+static readstat_error_t sas7bdat_parse_page_pass1(const char *page, size_t page_size, sas7bdat_ctx_t *ctx,
+        int *has_rows) {
     readstat_error_t retval = READSTAT_OK;
 
     uint16_t subheader_count = sas_read2(&page[ctx->page_header_size-4], ctx->bswap);
@@ -988,12 +1017,16 @@ static readstat_error_t sas7bdat_parse_page_pass1(const char *page, size_t page_
         if ((retval = sas7bdat_parse_subheader_pointer(shp, page + page_size - shp, &shp_info, ctx)) != READSTAT_OK) {
             goto cleanup;
         }
+        if (has_rows && shp_info.len > 0 && shp_info.compression == SAS_COMPRESSION_REFERENCE)
+            *has_rows = 1;
         if (shp_info.len > 0 && shp_info.compression != SAS_COMPRESSION_TRUNC && shp_info.compression != SAS_COMPRESSION_REFERENCE) {
             if ((retval = sas7bdat_validate_subheader_pointer(&shp_info, page_size, subheader_count, ctx)) != READSTAT_OK) {
                 goto cleanup;
             }
             if (shp_info.compression == SAS_COMPRESSION_NONE) {
                 sas_subheader_type_t subheader_type = sas7bdat_parse_subheader_type(page + shp_info.offset, ctx);
+                if (has_rows && shp_info.is_compressed_data && subheader_type == SAS_SUBHEADER_TYPE_DATA)
+                    *has_rows = 1;
                 if (subheader_type == SAS_SUBHEADER_TYPE_COLUMN_TEXT) {
                     if ((retval = sas7bdat_parse_subheader(subheader_type, page + shp_info.offset, shp_info.len, ctx))
                             != READSTAT_OK) {
@@ -1002,7 +1035,8 @@ static readstat_error_t sas7bdat_parse_page_pass1(const char *page, size_t page_
                 }
             } else if (shp_info.compression == SAS_COMPRESSION_ROW || shp_info.compression == SAS_COMPRESSION_DELETED_ROW
                     || sas7bdat_is_moved_row(shp_info.compression)) {
-                /* void */
+                if (has_rows)
+                    *has_rows = 1;
             } else {
                 retval = READSTAT_ERROR_UNSUPPORTED_COMPRESSION;
                 goto cleanup;
@@ -1267,13 +1301,38 @@ cleanup:
     return retval;
 }
 
-static readstat_error_t sas7bdat_parse_meta_pages_pass1(sas7bdat_ctx_t *ctx, int64_t *outLastExaminedPage) {
+static readstat_error_t sas7bdat_check_last_page(sas7bdat_ctx_t *ctx, const sas_header_info_t *hinfo) {
+    int64_t start = hinfo->header_size + (hinfo->page_count - 1) * hinfo->page_size;
+    int64_t available = ctx->file_size - start;
+    if (available >= hinfo->page_size)
+        return READSTAT_OK;
+
+    /* Upstream pass 1 reads through the type of the final declared page.
+     * DATA and COMP pages need no body in pass 1. Pass 2 still requires a
+     * full page if it reaches that page while decoding observations. */
+    int64_t type_offset = hinfo->page_header_size - 8;
+    char type_bytes[2];
+    if (available < type_offset + (int64_t)sizeof(type_bytes))
+        return READSTAT_ERROR_READ;
+    if (ctx->io->seek(start + type_offset, READSTAT_SEEK_SET, ctx->io->io_ctx) == -1)
+        return READSTAT_ERROR_SEEK;
+    if (ctx->io->read(type_bytes, sizeof(type_bytes), ctx->io->io_ctx) != sizeof(type_bytes))
+        return READSTAT_ERROR_READ;
+
+    uint16_t type = sas_read2(type_bytes, ctx->bswap);
+    if ((type & SAS_PAGE_TYPE_MASK) == SAS_PAGE_TYPE_DATA || (type & SAS_PAGE_TYPE_COMP))
+        return READSTAT_OK;
+    return READSTAT_ERROR_READ;
+}
+
+static readstat_error_t sas7bdat_parse_meta_pages_pass1(sas7bdat_ctx_t *ctx, int64_t first_page,
+        int stop_at_rows) {
     readstat_error_t retval = READSTAT_OK;
     readstat_io_t *io = ctx->io;
     int64_t i;
 
     /* look for META and MIX pages at beginning... */
-    for (i=0; i<ctx->page_count; i++) {
+    for (i=first_page; i<ctx->page_count; i++) {
         if (io->seek(ctx->header_size + i*ctx->page_size, READSTAT_SEEK_SET, io->io_ctx) == -1) {
             retval = READSTAT_ERROR_SEEK;
             if (ctx->handle.error) {
@@ -1299,8 +1358,10 @@ static readstat_error_t sas7bdat_parse_meta_pages_pass1(sas7bdat_ctx_t *ctx, int
 
         uint16_t page_type = sas_read2(&ctx->page[off+16], ctx->bswap);
 
-        if ((page_type & SAS_PAGE_TYPE_MASK) == SAS_PAGE_TYPE_DATA)
+        if ((page_type & SAS_PAGE_TYPE_MASK) == SAS_PAGE_TYPE_DATA) {
+            ctx->metadata_forward_complete = 1;
             break;
+        }
         if ((page_type & SAS_PAGE_TYPE_COMP))
             continue;
 
@@ -1309,7 +1370,9 @@ static readstat_error_t sas7bdat_parse_meta_pages_pass1(sas7bdat_ctx_t *ctx, int
             goto cleanup;
         }
 
-        if ((retval = sas7bdat_parse_page_pass1(ctx->page, ctx->page_size, ctx)) != READSTAT_OK) {
+        int has_rows = (page_type & SAS_PAGE_TYPE_MASK) == SAS_PAGE_TYPE_MIX;
+        if ((retval = sas7bdat_parse_page_pass1(ctx->page, ctx->page_size, ctx,
+                        stop_at_rows ? &has_rows : NULL)) != READSTAT_OK) {
             if (ctx->handle.error && retval != READSTAT_ERROR_USER_ABORT) {
                 int64_t pos = io->seek(0, READSTAT_SEEK_CUR, io->io_ctx);
                 snprintf(ctx->error_buf, sizeof(ctx->error_buf), 
@@ -1319,11 +1382,16 @@ static readstat_error_t sas7bdat_parse_meta_pages_pass1(sas7bdat_ctx_t *ctx, int
             }
             goto cleanup;
         }
+        /* Collect every text block on this page before stopping. */
+        if (stop_at_rows && has_rows)
+            break;
     }
 
+    if (i == ctx->page_count)
+        ctx->metadata_forward_complete = 1;
+
 cleanup:
-    if (outLastExaminedPage)
-        *outLastExaminedPage = i;
+    ctx->last_examined_page_pass1 = i;
 
     return retval;
 }
@@ -1375,7 +1443,7 @@ static readstat_error_t sas7bdat_parse_amd_pages_pass1(int64_t last_examined_pag
             goto cleanup;
         }
 
-        if ((retval = sas7bdat_parse_page_pass1(ctx->page, ctx->page_size, ctx)) != READSTAT_OK) {
+        if ((retval = sas7bdat_parse_page_pass1(ctx->page, ctx->page_size, ctx, NULL)) != READSTAT_OK) {
             if (ctx->handle.error && retval != READSTAT_ERROR_USER_ABORT) {
                 int64_t pos = io->seek(0, READSTAT_SEEK_CUR, io->io_ctx);
                 snprintf(ctx->error_buf, sizeof(ctx->error_buf), 
@@ -1391,6 +1459,37 @@ static readstat_error_t sas7bdat_parse_amd_pages_pass1(int64_t last_examined_pag
 
 cleanup:
 
+    return retval;
+}
+
+static readstat_error_t sas7bdat_complete_metadata_scan(sas7bdat_ctx_t *ctx) {
+    readstat_io_t *io = ctx->io;
+    int64_t saved_pos = io->seek(0, READSTAT_SEEK_CUR, io->io_ctx);
+    if (saved_pos == -1)
+        return READSTAT_ERROR_SEEK;
+
+    char *scan_page = readstat_malloc(ctx->page_size);
+    if (!scan_page)
+        return READSTAT_ERROR_MALLOC;
+
+    /* Pass 2 may hold pointers into ctx->page (or a moved-row page).
+     * Scan into a separate buffer so those pointers remain valid. Pass 1
+     * only appends text blocks; it must not publish columns or decode rows. */
+    char *saved_page = ctx->page;
+    ctx->page = scan_page;
+    ctx->metadata_scan_complete = 1;
+    readstat_error_t retval = READSTAT_OK;
+    if (!ctx->metadata_forward_complete) {
+        retval = sas7bdat_parse_meta_pages_pass1(ctx, ctx->last_examined_page_pass1 + 1, 0);
+    }
+    /* Preserve the legacy forward-then-backward text-block ordering. */
+    if (retval == READSTAT_OK)
+        retval = sas7bdat_parse_amd_pages_pass1(ctx->last_examined_page_pass1, ctx);
+
+    ctx->page = saved_page;
+    free(scan_page);
+    if (io->seek(saved_pos, READSTAT_SEEK_SET, io->io_ctx) == -1 && retval == READSTAT_OK)
+        retval = READSTAT_ERROR_SEEK;
     return retval;
 }
 
@@ -1427,7 +1526,6 @@ cleanup:
 }
 
 readstat_error_t readstat_parse_sas7bdat(readstat_parser_t *parser, const char *path, void *user_ctx) {
-    int64_t last_examined_page_pass1 = 0;
     readstat_error_t retval = READSTAT_OK;
     readstat_io_t *io = parser->io;
 
@@ -1475,6 +1573,10 @@ readstat_error_t readstat_parse_sas7bdat(readstat_parser_t *parser, const char *
     if ((retval = sas_read_header(io, hinfo, ctx->handle.error, user_ctx)) != READSTAT_OK) {
         goto cleanup;
     }
+    if (hinfo->page_count <= 0) {
+        retval = READSTAT_ERROR_PARSE;
+        goto cleanup;
+    }
 
     ctx->u64 = hinfo->u64;
     ctx->little_endian = hinfo->little_endian;
@@ -1515,11 +1617,10 @@ readstat_error_t readstat_parse_sas7bdat(readstat_parser_t *parser, const char *
         goto cleanup;
     }
 
-    if ((retval = sas7bdat_parse_meta_pages_pass1(ctx, &last_examined_page_pass1)) != READSTAT_OK) {
+    if ((retval = sas7bdat_check_last_page(ctx, hinfo)) != READSTAT_OK) {
         goto cleanup;
     }
-
-    if ((retval = sas7bdat_parse_amd_pages_pass1(last_examined_page_pass1, ctx)) != READSTAT_OK) {
+    if ((retval = sas7bdat_parse_meta_pages_pass1(ctx, 0, 1)) != READSTAT_OK) {
         goto cleanup;
     }
 
