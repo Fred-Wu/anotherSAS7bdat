@@ -1549,6 +1549,10 @@ readstat_error_t readstat_parse_sas7bdat(readstat_parser_t *parser, const char *
     if ((retval = sas_read_header(io, hinfo, ctx->handle.error, user_ctx)) != READSTAT_OK) {
         goto cleanup;
     }
+    if (hinfo->page_count == 0) {
+        retval = READSTAT_ERROR_PARSE;
+        goto cleanup;
+    }
 
     ctx->u64 = hinfo->u64;
     ctx->little_endian = hinfo->little_endian;

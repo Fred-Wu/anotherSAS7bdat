@@ -83,6 +83,7 @@ test_that("empty files and callback exits clean up the native worker", {
   on.exit(unlink(path))
   suppressWarnings(haven::write_sas(data.frame(id = double(), text = character()), path))
   reader <- sas7bdat_open(path)
+  expect_identical(sas7bdat_info(reader)$columns$name, c("id", "text"))
   expect_null(sas7bdat_read_chunk(reader))
   expect_identical(sas7bdat_info(reader)$status, "eof")
   sas7bdat_close(reader)

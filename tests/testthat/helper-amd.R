@@ -52,8 +52,9 @@ amd_empty_data_page <- function(page_size) {
   amd_set_uint(raw(page_size), 16L, 0x100)
 }
 
-amd_write <- function(source, path = tempfile(fileext = ".sas7bdat")) {
-  source$header <- amd_set_uint(source$header, source$count_offset, length(source$pages), 4L)
+amd_write <- function(source, path = tempfile(fileext = ".sas7bdat"),
+                      page_count = length(source$pages)) {
+  source$header <- amd_set_uint(source$header, source$count_offset, page_count, 4L)
   writeBin(c(source$header, do.call(c, source$pages)), path)
   path
 }

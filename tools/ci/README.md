@@ -10,6 +10,8 @@ ordering, R values and attributes, date/time conversion, missing tags, Parquet
 output and malformed references. Opening-I/O assertions check that complete
 initial metadata avoids scanning the rest of the file. These tests run in the
 existing matrix; only Parquet assertions are skipped in the no-Parquet job.
+Reader and Parquet tests also check that a zero-page header fails even when
+observation pages are present, while genuine zero-row tables retain their schema.
 
 Small synthetic fixtures additionally cover all four combinations of 32/64-bit
 and little/big-endian SAS layouts, including the distinct 64-bit big-endian

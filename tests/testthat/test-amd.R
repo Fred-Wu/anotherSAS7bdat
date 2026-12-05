@@ -1,3 +1,27 @@
+test_that("the reader rejects a zero page count even when observation pages remain", {
+  source <- amd_source("uncompressed")
+  populated <- amd_write(source, page_count = 0L)
+  source$pages <- list()
+  header_only <- amd_write(source)
+  on.exit(unlink(c(populated, header_only)))
+
+  for (path in c(populated, header_only)) {
+    expect_error(sas7bdat_open(path), "Invalid file")
+    expect_error(sas7bdat_read(path, callback = invisible), "Invalid file")
+  }
+})
+
+test_that("Parquet conversion rejects a zero page count before publishing output", {
+  skip_if_not_installed("arrow", "18.1.0")
+  skip_if_not(arrow::arrow_with_parquet())
+  path <- amd_write(amd_source("uncompressed"), page_count = 0L)
+  output <- tempfile(fileext = ".parquet")
+  on.exit(unlink(c(path, output)))
+
+  expect_error(sas7bdat_to_parquet(path, output, progress = FALSE), "Invalid file")
+  expect_false(file.exists(output))
+})
+
 test_that("opening stops at observation pages when initial text is complete", {
   for (compression in c("uncompressed", "rle", "rdc")) {
     source <- amd_source(compression)
