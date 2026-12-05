@@ -67,15 +67,6 @@ times, datetimes, column labels, and ordinary and special missing values.
 Use any of these filenames in `system.file()` below. SAS is not needed to
 read the bundled files.
 
-### Recommended settings
-
-Based on the [benchmarks](#benchmarks), we recommend:
-
-- **Reading into R:** `chunk_rows = 100000L`, `chunk_bytes = "8 MiB"`, and
-  `data.table::rbindlist()` to combine chunks.
-- **Converting to Parquet:** `chunk_rows = 100000L`, `chunk_bytes = "16 MiB"`,
-  and `compression = "snappy"`.
-
 ### Reading into R
 
 Both examples below read the entire file into `sas_data`, an R data frame.
@@ -172,6 +163,15 @@ sas_data <- arrow::read_parquet(output)
 head(sas_data)
 unlink(output)
 ```
+
+### Recommended settings
+
+Based on the [benchmarks](#benchmarks), we recommend:
+
+- **Reading into R:** `chunk_rows = 100000L`, `chunk_bytes = "8 MiB"`, and
+  `data.table::rbindlist()` to combine chunks.
+- **Converting to Parquet:** `chunk_rows = 100000L`, `chunk_bytes = "16 MiB"`,
+  and `compression = "snappy"`.
 
 ## Benchmarks
 
