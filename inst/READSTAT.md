@@ -34,7 +34,9 @@ a whole-file validation.
 
 Text-block allocation preserves owned pointers if allocation fails and updates
 the block count only after the new entry is initialised, so error cleanup never
-frees an uninitialised entry or loses an existing allocation.
+frees an uninitialised entry or loses an existing allocation. Both metadata
+arrays are checked against the bundled allocator's 16 MiB limit before either
+is grown, since an oversized ReadStat reallocation frees its original pointer.
 
 The C++ adapter calls native libiconv entry points on its worker thread, never
 the R API wrappers Riconv_open/Riconv/Riconv_close. On Windows the raw libiconv

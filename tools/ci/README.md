@@ -21,8 +21,11 @@ The standalone allocation-failure regression can be run from the repository
 root with `Rscript tools/test-readstat-text-allocation.R` and a GCC-compatible
 C compiler on `PATH` (`CC` can select Clang). It exercises the bundled parser
 with each text-block allocation failing, both before and after existing blocks,
-and checks safe cleanup, preserved contents and successful retries. This native
-harness is separate from `R CMD check` and is not run by the hosted matrix.
+and checks safe cleanup, preserved contents and successful retries. It also
+uses the real bundled allocator to verify growth to its 16 MiB limit, rejection
+above the limit before either array is reallocated, and cleanup after repeated
+rejections. This native harness runs separately from `R CMD check` in the
+release/oldrel hosted jobs on Linux, Windows and macOS (Intel and ARM).
 
 | Platform | R | Compiler/runtime | Arrow |
 | --- | --- | --- | --- |

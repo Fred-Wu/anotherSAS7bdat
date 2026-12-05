@@ -195,8 +195,11 @@ static readstat_error_t sas7bdat_parse_column_text_subheader(const char *subhead
     /* anotherSAS7bdat: keep existing allocations reachable on failure, and
      * publish the new count only after its blob has been initialised. */
     size_t count = (size_t)ctx->text_blob_count + 1;
-    if (count > INT_MAX || count > SIZE_MAX / sizeof(char *) ||
-            count > SIZE_MAX / sizeof(size_t)) {
+    /* Match the 16 MiB limit in readstat_malloc.c before either realloc:
+     * readstat_realloc frees the original pointer for oversized requests. */
+    const size_t max_text_array_size = 0x1000000;
+    if (count > INT_MAX || count > max_text_array_size / sizeof(char *) ||
+            count > max_text_array_size / sizeof(size_t)) {
         retval = READSTAT_ERROR_MALLOC;
         goto cleanup;
     }

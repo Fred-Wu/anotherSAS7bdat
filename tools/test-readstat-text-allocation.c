@@ -45,15 +45,74 @@ static void *tracked_realloc(void *ptr, size_t size) {
     return replacement;
 }
 
-/* Only allocations in the parser are redirected. Linked dependencies and
- * the test's tracking implementation retain the ordinary allocator. */
-#define readstat_malloc tracked_malloc
-#define readstat_realloc tracked_realloc
+/* Exercise the bundled allocator, including its destructive size-limit
+ * failures. Track its underlying allocations for fault injection and ownership
+ * checks; linked dependencies retain their ordinary allocator. */
+#define readstat_malloc test_readstat_malloc
+#define readstat_calloc test_readstat_calloc
+#define readstat_realloc test_readstat_realloc
+#define malloc tracked_malloc
+#define realloc tracked_realloc
 #define free tracked_free
+#include "../src/readstat/readstat_malloc.c"
+#undef realloc
+#undef malloc
 #include "../src/readstat/sas/readstat_sas7bdat_read.c"
 #undef free
 #undef readstat_realloc
+#undef readstat_calloc
 #undef readstat_malloc
+
+static void check_allocator_limit_contract(void) {
+    void *ptr = test_readstat_malloc(1);
+    int slot = tracked_index(ptr);
+    assert(test_readstat_realloc(ptr, MAX_MALLOC_SIZE + 1) == NULL);
+    assert(tracked_ptrs[slot] == NULL);
+}
+
+static void check_array_limit(void) {
+    size_t capacity = MAX_MALLOC_SIZE / sizeof(char *);
+    if (capacity > MAX_MALLOC_SIZE / sizeof(size_t))
+        capacity = MAX_MALLOC_SIZE / sizeof(size_t);
+    assert(capacity < INT_MAX);
+    fail_at = 0;
+    sas7bdat_ctx_t *ctx = tracked_malloc(sizeof(*ctx));
+    memset(ctx, 0, sizeof(*ctx));
+    ctx->subheader_signature_size = 4;
+    ctx->text_blob_count = capacity - 1;
+    ctx->text_blobs = test_readstat_malloc((capacity - 1) * sizeof(char *));
+    ctx->text_blob_lengths = test_readstat_malloc((capacity - 1) * sizeof(size_t));
+    memset(ctx->text_blobs, 0, (capacity - 1) * sizeof(char *));
+    memset(ctx->text_blob_lengths, 0, (capacity - 1) * sizeof(size_t));
+    ctx->text_blobs[0] = test_readstat_malloc(4);
+    memcpy(ctx->text_blobs[0], "old", 4);
+    ctx->text_blob_lengths[0] = 4;
+
+    char text[24] = {0};
+    uint16_t remainder = sizeof(text) - 12;
+    memcpy(text + 4, &remainder, sizeof(remainder));
+    memcpy(text + 8, "metadata", 8);
+    assert(sas7bdat_parse_column_text_subheader(text, sizeof(text), ctx) == READSTAT_OK);
+    assert(ctx->text_blob_count == capacity);
+    char **blobs = ctx->text_blobs;
+    size_t *lengths = ctx->text_blob_lengths;
+    int blobs_slot = tracked_index(blobs);
+    int lengths_slot = tracked_index(lengths);
+    int allocations = allocation_count;
+    for (int retry = 0; retry < 2; retry++) {
+        assert(sas7bdat_parse_column_text_subheader(text, sizeof(text), ctx) == READSTAT_ERROR_MALLOC);
+        assert(allocation_count == allocations);
+        assert(ctx->text_blob_count == capacity);
+        assert(ctx->text_blobs == blobs && tracked_ptrs[blobs_slot] == blobs);
+        assert(ctx->text_blob_lengths == lengths && tracked_ptrs[lengths_slot] == lengths);
+        assert(ctx->text_blob_lengths[0] == 4);
+        assert(memcmp(ctx->text_blobs[0], "old", 4) == 0);
+        assert(ctx->text_blob_lengths[capacity - 1] == sizeof(text) - 4);
+        assert(memcmp(ctx->text_blobs[capacity - 1], text + 4, sizeof(text) - 4) == 0);
+    }
+    sas7bdat_ctx_free(ctx);
+    for (int i = 0; i < 16; i++) assert(tracked_ptrs[i] == NULL);
+}
 
 static void check_case(int existing, int failure, int retry) {
     allocation_count = 0;
@@ -89,10 +148,12 @@ static void check_case(int existing, int failure, int retry) {
 }
 
 int main(void) {
+    check_allocator_limit_contract();
+    check_array_limit();
     for (int existing = 0; existing <= 2; existing++)
         for (int failure = 0; failure <= 3; failure++)
             for (int retry = 0; retry <= 1; retry++)
                 check_case(existing, failure, retry);
-    puts("24 allocation/cleanup cases passed");
+    puts("Allocator-limit boundary and 24 allocation/cleanup cases passed");
     return 0;
 }
