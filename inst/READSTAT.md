@@ -12,11 +12,23 @@ compiled alongside the RLE codec. The codec's compression functions are not
 exposed through the package. The upstream readstat_strings.h header is also
 included as required by the common SAS source.
 
-Local modification: sas/readstat_sas7bdat_read.c rejects physical observation
+Local modifications: sas/readstat_sas7bdat_read.c rejects physical observation
 counts above INT_MAX immediately after decoding the count, before upstream
 32-bit counters truncate it. ReadStat's public value callback uses an int index.
 This first version supports files larger than 4 GiB, but does not claim support
 for more than 2,147,483,647 physical observations.
+
+Text metadata is collected on demand. The initial forward scan collects all
+text blocks on the first observation-bearing page and then stops. A missing
+text-block reference completes the remaining legacy forward scan followed by
+the legacy backward scan once, preserving text-block ordering. A separate
+page buffer and saved file position protect the active parser during fallback.
+Reference-index and bounds validation, including zero-length references,
+remain unchanged. No row decoding or date/time conversion logic is changed.
+
+Pages no longer visited during metadata setup are validated when consumed by
+the normal reader. Corruption there can therefore be reported later; stopping
+early does not validate unread pages. Opening is not a whole-file validation.
 
 The C++ adapter calls native libiconv entry points on its worker thread, never
 the R API wrappers Riconv_open/Riconv/Riconv_close. On Windows the raw libiconv

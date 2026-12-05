@@ -3,6 +3,14 @@
 `R-CMD-check.yaml` runs on pull requests and manual dispatches.
 All jobs fail on `R CMD check` warnings or errors and retain their check logs.
 
+The package tests include on-demand AMD metadata fixtures derived from the
+bundled uncompressed, RLE and RDC files. They relocate text into later forward
+pages and multiple AMD pages, including trailing data pages, and check text
+ordering, R values and attributes, date/time conversion, missing tags, Parquet
+output and malformed references. Opening-I/O assertions check that complete
+initial metadata avoids scanning the rest of the file. These tests run in the
+existing matrix; only Parquet assertions are skipped in the no-Parquet job.
+
 | Platform | R | Compiler/runtime | Arrow |
 | --- | --- | --- | --- |
 | Debian (R-hub `debian-clang` image) | devel | GCC/libstdc++ and Clang 23/libc++ | Parquet |

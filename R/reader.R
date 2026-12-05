@@ -91,6 +91,10 @@
 #'   the file once at initialization. Internal SAS RLE and RDC compression are
 #'   detected automatically. The file must be seekable; ZIP/gzip wrappers are
 #'   unsupported.
+#'   Additional text metadata is searched for only when a required reference
+#'   is missing. Opening does not validate the whole file: corruption in pages
+#'   not needed for metadata may be reported during reading, and stopping early
+#'   leaves unread pages unvalidated.
 #'
 #'   After the first chunk request, a native worker decodes ahead while R
 #'   converts or processes earlier chunks. Read-ahead is bounded to one queued
