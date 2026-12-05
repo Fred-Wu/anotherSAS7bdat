@@ -46,6 +46,7 @@ typedef struct sas_header_info_s {
     int64_t  subheader_pointer_size;
     int64_t  page_count;
     int64_t  header_size;
+    uint32_t page_number_mask;
     time_t   creation_time;
     time_t   modification_time;
     char     table_name[32];
@@ -113,6 +114,7 @@ typedef enum sas_subheader_type_e {
 
 #define SAS_PAGE_TYPE_DELETED_ROWS  0x0080
 #define SAS_PAGE_TYPE_META2         0x4000
+#define SAS_PAGE_TYPE_INDEX_LEAF    0x8000
 #define SAS_PAGE_TYPE_COMP          0x9000
 
 #define SAS_SUBHEADER_POINTER_SIZE_32BIT    12
@@ -136,7 +138,11 @@ typedef enum sas_subheader_type_e {
 
 #define SAS_DEFAULT_FILE_VERSION  9
 
+/* Used when a file doesn't record its encoding (header byte is 0) */
+#define SAS_DEFAULT_STRING_ENCODING "WINDOWS-1252"
+
 extern unsigned char sas7bdat_magic_number[32];
+extern unsigned char sas7bdat_magic_number_alt[32];
 extern unsigned char sas7bcat_magic_number[32];
 
 uint64_t sas_read8(const char *data, int bswap);
@@ -151,4 +157,5 @@ readstat_error_t sas_fill_page(readstat_writer_t *writer, sas_header_info_t *hin
 readstat_error_t sas_validate_variable(const readstat_variable_t *variable);
 readstat_error_t sas_validate_name(const char *name, size_t max_len);
 readstat_error_t sas_validate_tag(char tag);
+readstat_error_t sas_validate_unique_names(readstat_writer_t *writer);
 void sas_assign_tag(readstat_value_t *value, uint8_t tag);

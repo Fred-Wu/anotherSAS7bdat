@@ -1,5 +1,11 @@
 # anotherSAS7bdat 0.0.9
 
+* Updated bundled ReadStat to upstream commit `0fc1b47` (2026-11-26),
+  including deleted-row bitmap and format bounds fixes, RDC row-buffer reuse,
+  and the standalone RDC codec. SAS formats now use upstream's canonical
+  trailing dot when applicable. Files without a recorded encoding are decoded
+  as Windows-1252 unless overridden; their encoding metadata is empty.
+
 * Fixed date and datetime conversion on macOS so missing values and SAS
   special missing codes are preserved exactly.
 * Fixed file-reading errors that appeared as "C++ exception (unknown reason)"

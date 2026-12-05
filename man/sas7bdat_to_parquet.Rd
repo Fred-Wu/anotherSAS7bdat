@@ -35,7 +35,9 @@ automatically from decoded rows and uses \code{chunk_rows} to end each chunk.}
 \item{columns}{A character vector of column names, or \code{NULL} for all columns.}
 
 \item{encoding}{A character string specifying the source encoding, or \code{NULL}
-to use the encoding recorded in the file.}
+to use the encoding recorded in the file. If no encoding is recorded,
+ReadStat uses Windows-1252; the reader reports an empty encoding string
+unless an explicit encoding is supplied.}
 
 \item{dates}{Whether to convert recognized SAS dates and datetimes to
 Parquet date and UTC timestamp types. SAS times retain double seconds and

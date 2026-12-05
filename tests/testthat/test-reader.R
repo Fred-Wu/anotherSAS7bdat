@@ -43,3 +43,45 @@ test_that("many pages, tagged missings, UTF-8 paths and labels survive chunking"
   expect_equal(result$info$file_closes, 1)
   expect_equal(result$info$rows_decoded, nrow(input))
 })
+
+test_that("bundled SAS codecs preserve identical values and canonical formats", {
+  expected <- collect_chunks(example_path("uncompressed"), chunk_rows = 17L,
+                             dates = FALSE)
+  expect_equal(nrow(expected$data), 120L)
+  expect_identical(as.numeric(expected$data$id), as.double(1:120))
+  for (compression in c("uncompressed", "rle", "rdc")) {
+    result <- collect_chunks(example_path(compression), chunk_rows = 7L,
+                             dates = FALSE)
+    expect_identical(plain_values(result$data), plain_values(expected$data))
+    expect_identical(writeBin(as.numeric(result$data$amount), raw()),
+                     writeBin(as.numeric(expected$data$amount), raw()))
+    columns <- result$info$columns
+    formats <- setNames(toupper(columns$format), columns$name)
+    expect_identical(unname(formats[c("visit_date", "visit_time", "recorded_at")]),
+                     c("YYMMDD10.", "TIME8.", "DATETIME20."))
+    expect_identical(attr(result$data$visit_date, "format.sas"),
+                     columns$format[match("visit_date", columns$name)])
+    expect_equal(result$info$file_opens, 1)
+    expect_equal(result$info$file_closes, 1)
+  }
+})
+
+test_that("unspecified SAS encoding remains distinguishable from an override", {
+  source <- example_path("uncompressed")
+  path <- tempfile(fileext = ".sas7bdat")
+  on.exit(unlink(path))
+  bytes <- readBin(source, "raw", n = file.info(source)$size)
+  # SAS header encoding byte is at zero-based offset 70.
+  expect_true(bytes[71L] != as.raw(0))
+  bytes[71L] <- as.raw(0)
+  writeBin(bytes, path)
+  # All selected values and schema metadata are ASCII, so the upstream
+  # Windows-1252 fallback can be checked independently of the UTF-8 text.
+  result <- collect_chunks(path, columns = "id", dates = FALSE)
+  expect_identical(result$info$encoding, "")
+  expect_identical(as.numeric(result$data$id), as.double(1:120))
+  overridden <- collect_chunks(path, encoding = "UTF-8", dates = FALSE)
+  expected <- collect_chunks(source, dates = FALSE)
+  expect_identical(overridden$info$encoding, "UTF-8")
+  expect_identical(plain_values(overridden$data), plain_values(expected$data))
+})
