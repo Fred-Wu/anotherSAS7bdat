@@ -67,6 +67,15 @@ times, datetimes, column labels, and ordinary and special missing values.
 Use any of these filenames in `system.file()` below. SAS is not needed to
 read the bundled files.
 
+### Recommended settings
+
+Based on the [benchmarks](#benchmarks), we recommend:
+
+- **Reading into R:** `chunk_rows = 100000L`, `chunk_bytes = "8 MiB"`, and
+  `data.table::rbindlist()` to combine chunks.
+- **Converting to Parquet:** `chunk_rows = 100000L`, `chunk_bytes = "16 MiB"`,
+  and `compression = "snappy"`.
+
 ### Reading into R
 
 Both examples below read the entire file into `sas_data`, an R data frame.
@@ -132,16 +141,6 @@ Use `sas7bdat_info(reader)` to inspect its current status and reading informatio
 
 See `?sas7bdat_read` for the reader functions and their settings.
 
-#### Recommended SAS-to-R settings
-
-For reading a whole file into R with version 0.1.0, start with
-`chunk_rows = 100000L` and `chunk_bytes = "8 MiB"`. Use
-`data.table::rbindlist(chunks, use.names = TRUE)` to combine the chunks.
-This had the lowest median read-and-bind time among the tested 0.1.0
-settings for both numeric-only and mixed numeric/text data in the
-[benchmarks below](#benchmarks). Tune these settings using representative
-files for your workload.
-
 ### Converting SAS to Parquet
 
 `sas7bdat_to_parquet()` streams batches into one Parquet file. `chunk_rows`
@@ -174,64 +173,30 @@ head(sas_data)
 unlink(output)
 ```
 
-Reading back with `arrow::read_parquet()` collects the output into R. For large
-output files, use `arrow::open_dataset(output)` to query the file without
-collecting the entire dataset.
-
-Recognized SAS dates and datetimes are converted by default; SAS times retain
-double seconds and are restored as `hms` when read into R with arrow. Column
-labels and SAS formats are retained in metadata. Set `dates = FALSE` to keep
-the original SAS numeric units. Ordinary and special numeric missing values
-become Parquet nulls; set `missing_tags = TRUE` to retain special codes in
-additional `<name>__sas_missing` columns.
-
-Set `progress = TRUE` to show a progress bar; it is enabled by default in
-interactive R sessions. See `?sas7bdat_to_parquet` for all conversion settings
-and metadata details.
-
-#### Recommended Parquet settings
-
-Start with `chunk_rows = 100000L`, `chunk_bytes = "16 MiB"`, and
-`compression = "snappy"`, as in the example above. In the
-[0.1.0 benchmark below](#benchmarks), `16 MiB` had the lowest median
-conversion time among the tested settings: 7.02 seconds for numeric-only
-data and 5.61 seconds for mixed numeric/text data. Benchmark representative
-files to tune this for your workload.
-
-`chunk_bytes` is an approximate decoded size target per batch. It can reduce
-the rows in each Parquet row group below `chunk_rows`; it does not cap total
-process memory. Keep `dates = TRUE` for recognised SAS date and datetime
-conversion. Set `missing_tags = TRUE` only when you need the extra columns
-that preserve SAS special missing codes.
-
 ## Benchmarks
 
-**Benchmark date: 5 December 2026.**
+- **SAS to Parquet:** `chunk_rows = 100000L`, `chunk_bytes` = `NULL` / `"8 MiB"` /
+  `"16 MiB"` / `"64 MiB"`, `dates = TRUE`, `compression = "snappy"`,
+  `missing_tags = FALSE`, `progress = FALSE`.
+- **SAS to R:** `chunk_rows = 100000L`, `chunk_bytes` = `NULL` / `"8 MiB"` /
+  `"16 MiB"` / `"64 MiB"`, `dates = TRUE`.
+- **Haven:** `haven::read_sas(path, progress = FALSE)`.
 
-Run on Windows 11, an Intel Core i7-1370P with
-32 GB RAM, R 4.6.1, Arrow 25.0.1, and data.table 1.18.6.1. The official CRAN
-release of anotherSAS7bdat 0.0.9, the 0.1.0 release candidate, and haven 2.6.0
-(the latest CRAN release at the time) were installed from source using GCC
-14.2.0.
+**Benchmark date: 5 December 2026.**[^benchmark-system]
 
-Both synthetic SAS files were uncompressed, generated with
-`haven::write_sas()`, and contained 1,000,000 rows and 92 columns:
+The benchmarks used two synthetic, uncompressed SAS test files
+(`.sas7bdat`), generated with `haven::write_sas()`, each containing
+1,000,000 rows and 92 columns:
 
 - **Numeric:** 92 numeric columns, including missing values.
 - **Numeric and text:** 80 numeric columns and 12 repeated UTF-8 text columns.
 
-Tables show **median elapsed seconds (minimum-maximum)** over five runs per
+Tables show **median elapsed seconds (Min - Max)** over five runs per
 case. Each run used a fresh R process and one untimed warm-up; case order
-was randomised within each repetition. Timings include the complete public
-API call and its normal garbage collection. Process startup, warm-up, input
+was randomised within each repetition. Process startup, warm-up, input
 generation, checks, and output deletion are excluded.
 
 ### SAS to Parquet: 0.0.9 versus 0.1.0
-
-Both versions used `sas7bdat_to_parquet()` with `chunk_rows = 100000L`,
-`compression = "snappy"`, `dates = TRUE`, `missing_tags = FALSE`, and
-`progress = FALSE`. Each call converted all rows and columns into one
-Parquet file.
 
 | Data | `chunk_bytes` | v0.0.9 (s) | v0.1.0 (s) |
 | --- | --- | ---: | ---: |
@@ -246,12 +211,6 @@ Parquet file.
 
 ### SAS to R: 0.0.9 versus 0.1.0
 
-Inputs were regenerated using the same recipe and haven 2.6.0.
-Both versions used `sas7bdat_read()` with
-`chunk_rows = 100000L` and `dates = TRUE`. Each timed call read every row
-and column, collected all chunks, and combined them with
-`data.table::rbindlist(use.names = TRUE)` into one data.table.
-
 | Data | `chunk_bytes` | v0.0.9 (s) | v0.1.0 (s) |
 | --- | --- | ---: | ---: |
 | Numeric | `NULL` | 2.12 (1.82-2.40) | 1.85 (1.68-1.92) |
@@ -263,18 +222,7 @@ and column, collected all chunks, and combined them with
 | Numeric and text | `"16 MiB"` | 2.33 (2.23-3.13) | 2.52 (2.25-2.62) |
 | Numeric and text | `"64 MiB"` | 2.66 (2.49-3.00) | 2.96 (2.42-3.16) |
 
-Version 0.1.0 had lower medians for all numeric-only settings and for mixed
-data with `chunk_bytes = NULL`. Mixed-data medians were higher with the
-three byte targets; the ranges overlap across versions.
-
 ### SAS to R: 0.1.0 versus haven
-
-Both readers loaded every row and column into R. For anotherSAS7bdat 0.1.0,
-timing includes `sas7bdat_read()` with `chunk_rows = 100000L` and
-`dates = TRUE`, collecting all chunks, and combining them with
-`data.table::rbindlist(use.names = TRUE)`. For haven, timing includes one
-`haven::read_sas(progress = FALSE)` call; haven has no equivalent chunk-size
-setting. The resulting objects are a data.table and a tibble, respectively.
 
 | Reader | `chunk_bytes` | Numeric (s) | Numeric and text (s) |
 | --- | --- | ---: | ---: |
@@ -296,3 +244,14 @@ script and settings.
 This package was developed with assistance from GPT models using OpenAI's
 Codex. The overall feature design and logic decisions are mine; GPT models
 were used to generate and iterate on the implementation.
+
+[^benchmark-system]: Benchmark system:
+
+    - Operating system: Windows 11.
+    - Processor: Intel Core i7-1370P.
+    - Memory: 32 GB RAM.
+    - R: 4.6.1.
+    - Compiler: GCC 14.2.0; readers installed from source.
+    - Readers: anotherSAS7bdat 0.0.9 (official CRAN release), anotherSAS7bdat
+      0.1.0 (release candidate), and haven 2.6.0 (latest CRAN release at the time).
+    - Other packages: Arrow 25.0.1 and data.table 1.18.6.1.
