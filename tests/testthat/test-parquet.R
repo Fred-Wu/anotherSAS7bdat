@@ -292,3 +292,162 @@ test_that("Arrow without Parquet support fails before opening files", {
                "arrow package must be installed with Parquet support", fixed = TRUE)
   expect_false(file.exists(output))
 })
+
+test_that("cumulative export accounting ignores buffer release and is reader-local", {
+  reader <- sas7bdat_open(example_path("rle"))
+  other <- sas7bdat_open(example_path("rle"))
+  on.exit(sas7bdat_close(reader), add = TRUE)
+  on.exit(sas7bdat_close(other), add = TRUE)
+  bytes <- anotherSAS7bdat:::native_arrow_allocated_bytes
+  tags <- rep("", nrow(sas7bdat_info(reader)$columns))
+  expect_equal(bytes(reader$ptr), 0)
+  first <- anotherSAS7bdat:::native_arrow_next(reader$ptr, 13L, TRUE, tags)
+  first_bytes <- bytes(reader$ptr)
+  expect_gt(first_bytes, 0)
+  second <- anotherSAS7bdat:::native_arrow_next(reader$ptr, 17L, TRUE, tags)
+  total_bytes <- bytes(reader$ptr)
+  expect_gt(total_bytes, first_bytes)
+  expect_equal(bytes(other$ptr), 0)
+  # Neither live nor released exports reduce the cumulative allocation count.
+  gc()
+  expect_equal(bytes(reader$ptr), total_bytes)
+  rm(second)
+  gc()
+  gc()
+  expect_equal(bytes(reader$ptr), total_bytes)
+  expect_equal(bytes(reader$ptr, reset = TRUE), total_bytes)
+  expect_equal(bytes(reader$ptr), 0)
+  third <- anotherSAS7bdat:::native_arrow_next(reader$ptr, 11L, TRUE, tags)
+  third_bytes <- bytes(reader$ptr)
+  expect_gt(third_bytes, 0)
+  # Releasing a buffer from the previous interval must not alter the new one.
+  rm(first)
+  gc()
+  gc()
+  expect_equal(bytes(reader$ptr), third_bytes)
+  sas7bdat_close(reader)
+  expect_equal(bytes(reader$ptr), third_bytes)
+  rm(third)
+  gc()
+  gc()
+  expect_equal(bytes(reader$ptr), third_bytes)
+  expect_equal(bytes(other$ptr), 0)
+  bytes(reader$ptr, reset = TRUE)
+  expect_equal(bytes(reader$ptr), 0)
+})
+
+test_that("cumulative collection leaves reachable imported Arrow buffers valid", {
+  skip_if_not_installed("arrow", "18.1.0")
+  reader <- sas7bdat_open(example_path("uncompressed"))
+  on.exit(sas7bdat_close(reader), add = TRUE)
+  tags <- rep("", nrow(sas7bdat_info(reader)$columns))
+  bytes <- anotherSAS7bdat:::native_arrow_allocated_bytes
+  exported <- anotherSAS7bdat:::native_arrow_next(reader$ptr, 13L, TRUE, tags)
+  batch <- arrow::RecordBatch$import_from_c(exported$array, exported$schema)
+  expected <- as.data.frame(batch)
+  rm(exported)
+  gc()
+  gc()
+  expect_gt(bytes(reader$ptr), 0)
+  anotherSAS7bdat:::parquet_collect(reader, threshold = 1)
+  expect_equal(bytes(reader$ptr), 0)
+  sas7bdat_close(reader)
+  expect_identical(as.data.frame(batch), expected)
+  # Arrow-backed R columns in expected can retain the same native buffers.
+  rm(batch, expected)
+  gc()
+  gc()
+  expect_equal(bytes(reader$ptr), 0)
+})
+
+test_that("Parquet collection resets the cumulative counter at the byte threshold", {
+  allocated <- 256 * 1024^2 - 1
+  resets <- 0L
+  local_mocked_bindings(
+    native_arrow_allocated_bytes = function(ptr, reset = FALSE) {
+      previous <- allocated
+      if (reset) {
+        allocated <<- 0
+        resets <<- resets + 1L
+      }
+      previous
+    },
+    .package = "anotherSAS7bdat"
+  )
+  collect <- anotherSAS7bdat:::parquet_collect
+  reader <- list(ptr = NULL)
+  expect_null(collect(reader))
+  expect_equal(resets, 0L)
+  allocated <- allocated + 1
+  collect(reader)
+  expect_equal(allocated, 0)
+  expect_equal(resets, 1L)
+  expect_null(collect(reader))
+  expect_null(collect(reader, threshold = 1))
+  expect_equal(resets, 1L)
+  # Oversized batches trigger one collection and start the next interval at zero.
+  allocated <- 3 * 256 * 1024^2
+  collect(reader)
+  expect_equal(allocated, 0)
+  expect_equal(resets, 2L)
+  allocated <- 1
+  collect(reader, threshold = 1)
+  expect_equal(allocated, 0)
+  expect_equal(resets, 3L)
+})
+
+test_that("Parquet conversions collect cumulative allocations on success and failure", {
+  skip_if_not_installed("arrow", "18.1.0")
+  skip_if_not(arrow::arrow_with_parquet(), "Arrow was built without Parquet support")
+  original_next <- anotherSAS7bdat:::native_arrow_next
+  original_collect <- anotherSAS7bdat:::parquet_collect
+  bytes <- anotherSAS7bdat:::native_arrow_allocated_bytes
+  run_case <- function(kind) {
+    ptr <- NULL
+    calls <- collections <- 0L
+    local_mocked_bindings(
+      native_arrow_next = function(pointer, n, dates, tags) {
+        ptr <<- pointer
+        calls <<- calls + 1L
+        if (kind == "decoder" && calls == 3L) stop("injected decoder failure")
+        if (kind == "interrupt" && calls == 3L) {
+          stop(structure(list(message = "injected interrupt"),
+                         class = c("interrupt", "condition")))
+        }
+        original_next(pointer, n, if (kind == "writer") FALSE else dates, tags)
+      },
+      parquet_collect = function(reader, threshold = 256 * 1024^2) {
+        # Exercise repeated real native counter resets using a small fixture.
+        threshold <- if (threshold == 1) 1 else 3000
+        before <- bytes(reader$ptr)
+        original_collect(reader, threshold)
+        if (before >= threshold) {
+          collections <<- collections + 1L
+          expect_equal(bytes(reader$ptr), 0)
+        }
+      },
+      .package = "anotherSAS7bdat"
+    )
+    directory <- tempfile()
+    dir.create(directory)
+    on.exit(unlink(directory, recursive = TRUE), add = TRUE)
+    output <- file.path(directory, "out.parquet")
+    result <- tryCatch(
+      sas7bdat_to_parquet(example_path("rle"), output, chunk_rows = 17L),
+      error = function(e) conditionMessage(e),
+      interrupt = function(e) conditionMessage(e)
+    )
+    expect_equal(bytes(ptr), 0)
+    expect_gte(collections, 1L)
+    if (kind == "success") {
+      expect_true(result$completed)
+      expect_equal(result$rows, 120)
+      expect_gte(collections, 2L)
+    } else {
+      expect_match(result, switch(kind, decoder = "injected decoder failure",
+                                 interrupt = "injected interrupt", writer = "[Ss]chema"))
+      expect_length(list.files(directory, all.files = TRUE, no.. = TRUE), 0)
+    }
+  }
+  for (kind in c("success", "decoder", "writer", "interrupt")) run_case(kind)
+})

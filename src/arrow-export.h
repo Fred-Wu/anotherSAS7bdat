@@ -51,6 +51,16 @@ struct ArrayStorage {
     std::vector<const void*> buffers;
     std::vector<ArrowArray*> children;
     ~ArrayStorage() { for (auto* child : children) destroy(child); }
+
+    // Count allocated capacity, including reserved but unused payload space.
+    uint64_t allocated_bytes() const noexcept {
+        return static_cast<uint64_t>(validity.capacity()) * sizeof(uint8_t) +
+            static_cast<uint64_t>(offsets.capacity()) * sizeof(int32_t) +
+            static_cast<uint64_t>(days.capacity()) * sizeof(int32_t) +
+            static_cast<uint64_t>(instants.capacity()) * sizeof(int64_t) +
+            static_cast<uint64_t>(numbers.capacity()) * sizeof(double) +
+            static_cast<uint64_t>(text.capacity()) * sizeof(char);
+    }
 };
 
 inline void release_schema(ArrowSchema* value) noexcept {
