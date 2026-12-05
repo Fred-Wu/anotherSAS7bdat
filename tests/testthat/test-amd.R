@@ -22,30 +22,79 @@ test_that("Parquet conversion rejects a zero page count before publishing output
   expect_false(file.exists(output))
 })
 
-test_that("the reader requires every declared page even when all observations are present", {
-  source <- amd_source("rle")
-  trailing_page <- amd_empty_data_page(source$page_size)
+test_that("short trailing pages follow ReadStat's metadata scan", {
   path <- tempfile(fileext = ".sas7bdat")
   on.exit(unlink(path))
 
-  # All 120 observations precede this final, empty DATA page.
-  last <- length(source$pages) + 1L
-  for (bytes in c(0L, source$page_size - 1L)) {
-    source$pages[[last]] <- trailing_page[seq_len(bytes)]
+  # The forward scan reaches the appended page in the RLE fixture. In the
+  # uncompressed fixture it stops at an earlier DATA page and scans backwards.
+  for (compression in c("rle", "uncompressed")) {
+    source <- amd_source(compression)
+    expected <- collect_chunks(example_path(compression))$data
+    last <- length(source$pages) + 1L
+    page <- amd_empty_data_page(source$page_size)
+    # The page type ends at byte 18 in these 32-bit files.
+    for (bytes in c(0L, 17L)) {
+      source$pages[[last]] <- page[seq_len(bytes)]
+      amd_write(source, path)
+      expect_error(sas7bdat_open(path), "Unable to read")
+      expect_error(sas7bdat_read(path, callback = invisible), "Unable to read")
+    }
+    for (bytes in c(18L, source$page_size - 1L, source$page_size, source$page_size + 1L)) {
+      source$pages[[last]] <- c(page, as.raw(0))[seq_len(bytes)]
+      amd_write(source, path)
+      expect_identical(collect_chunks(path)$data, expected)
+    }
+
+    # ReadStat reads the entire body of a metadata page, even after the rows.
+    source$pages[[last]] <- raw(source$page_size - 1L)
     amd_write(source, path)
     expect_error(sas7bdat_open(path), "Unable to read")
-    expect_error(sas7bdat_read(path, callback = invisible), "Unable to read")
-  }
-
-  # Bytes after the declared pages are allowed.
-  for (extra in 0:1) {
-    source$pages[[last]] <- c(trailing_page, raw(extra))
-    amd_write(source, path)
-    expect_equal(sas7bdat_read(path, callback = invisible)$rows, 120)
   }
 })
 
-test_that("Parquet conversion rejects a missing trailing page before publishing output", {
+test_that("a short DATA page needed for observations fails during reading", {
+  source <- amd_source("uncompressed")
+  last <- length(source$pages)
+  source$pages[[last]] <- head(source$pages[[last]], -1L)
+  path <- amd_write(source)
+  on.exit(unlink(path))
+
+  reader <- sas7bdat_open(path, chunk_rows = 1L)
+  on.exit(sas7bdat_close(reader), add = TRUE, after = FALSE)
+  expect_identical(as.numeric(sas7bdat_read_chunk(reader)$id), 1)
+  expect_error(while (!is.null(sas7bdat_read_chunk(reader))) {}, "Unable to read")
+})
+
+test_that("a partial COMP page preserves on-demand AMD opening I/O", {
+  path <- tempfile(fileext = ".sas7bdat")
+  on.exit(unlink(path))
+  open_info <- function(path) {
+    reader <- sas7bdat_open(path)
+    on.exit(sas7bdat_close(reader))
+    sas7bdat_info(reader)
+  }
+  expected <- collect_chunks(example_path("rdc"))
+  for (source in list(amd_source("rdc"), amd_fixture("rdc", "ordered"))) {
+    last <- length(source$pages) + 1L
+    page <- amd_set_uint(raw(source$page_size), 16L, 0x9000)
+    source$pages[[last]] <- page
+    amd_write(source, path)
+    full <- open_info(path)
+    source$pages[[last]] <- head(page, -1L)
+    amd_write(source, path)
+    short <- open_info(path)
+    expect_lte(short$bytes_read, full$bytes_read + 2)
+    expect_lte(short$seeks, full$seeks + 1)
+    expect_equal(short$rows_decoded, 0)
+
+    result <- collect_chunks(path)
+    expect_identical(result$data, expected$data)
+    expect_identical(result$info$columns, expected$info$columns)
+  }
+})
+
+test_that("Parquet conversion follows ReadStat's handling of short trailing pages", {
   skip_if_not_installed("arrow", "18.1.0")
   skip_if_not(arrow::arrow_with_parquet())
   source <- amd_source("rle")
@@ -55,6 +104,16 @@ test_that("Parquet conversion rejects a missing trailing page before publishing 
 
   expect_error(sas7bdat_to_parquet(path, output, progress = FALSE), "Unable to read")
   expect_false(file.exists(output))
+
+  source$pages[[length(source$pages) + 1L]] <- head(amd_empty_data_page(source$page_size), -1L)
+  amd_write(source, path)
+  reference <- tempfile(fileext = ".parquet")
+  on.exit(unlink(reference), add = TRUE)
+  sas7bdat_to_parquet(example_path("rle"), reference, progress = FALSE)
+  result <- sas7bdat_to_parquet(path, output, progress = FALSE)
+  expect_true(result$completed)
+  expect_equal(result$rows, 120)
+  expect_identical(arrow::read_parquet(output), arrow::read_parquet(reference))
 })
 
 test_that("opening stops at observation pages when initial text is complete", {

@@ -35,6 +35,24 @@ test_that("AMD fallback preserves values and metadata in every SAS architecture"
   }
 })
 
+test_that("short final DATA pages use the file's type offset and byte order", {
+  for (u64 in c(FALSE, TRUE)) for (endian in c("little", "big")) {
+    path <- amd_architecture_fixture(u64, endian)
+    on.exit(unlink(path), add = TRUE)
+    bytes <- readBin(path, "raw", n = file.size(path))
+    last_page <- length(bytes) - 4096L
+    type_end <- if (u64) 34L else 18L
+
+    writeBin(head(bytes, last_page + type_end - 1L), path)
+    expect_error(sas7bdat_open(path), "Unable to read")
+    writeBin(head(bytes, last_page + type_end), path)
+    reader <- sas7bdat_open(path)
+    expect_equal(sas7bdat_info(reader)$rows_decoded, 0)
+    sas7bdat_close(reader)
+    unlink(path)
+  }
+})
+
 test_that("AMD fallback preserves Parquet schema and values in every SAS architecture", {
   skip_if_not_installed("arrow", "18.1.0")
   skip_if_not(arrow::arrow_with_parquet())

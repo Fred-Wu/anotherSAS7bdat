@@ -1301,6 +1301,30 @@ cleanup:
     return retval;
 }
 
+static readstat_error_t sas7bdat_check_last_page(sas7bdat_ctx_t *ctx, const sas_header_info_t *hinfo) {
+    int64_t start = hinfo->header_size + (hinfo->page_count - 1) * hinfo->page_size;
+    int64_t available = ctx->file_size - start;
+    if (available >= hinfo->page_size)
+        return READSTAT_OK;
+
+    /* Upstream pass 1 reads through the type of the final declared page.
+     * DATA and COMP pages need no body in pass 1. Pass 2 still requires a
+     * full page if it reaches that page while decoding observations. */
+    int64_t type_offset = hinfo->page_header_size - 8;
+    char type_bytes[2];
+    if (available < type_offset + (int64_t)sizeof(type_bytes))
+        return READSTAT_ERROR_READ;
+    if (ctx->io->seek(start + type_offset, READSTAT_SEEK_SET, ctx->io->io_ctx) == -1)
+        return READSTAT_ERROR_SEEK;
+    if (ctx->io->read(type_bytes, sizeof(type_bytes), ctx->io->io_ctx) != sizeof(type_bytes))
+        return READSTAT_ERROR_READ;
+
+    uint16_t type = sas_read2(type_bytes, ctx->bswap);
+    if ((type & SAS_PAGE_TYPE_MASK) == SAS_PAGE_TYPE_DATA || (type & SAS_PAGE_TYPE_COMP))
+        return READSTAT_OK;
+    return READSTAT_ERROR_READ;
+}
+
 static readstat_error_t sas7bdat_parse_meta_pages_pass1(sas7bdat_ctx_t *ctx, int64_t first_page,
         int stop_at_rows) {
     readstat_error_t retval = READSTAT_OK;
@@ -1553,11 +1577,6 @@ readstat_error_t readstat_parse_sas7bdat(readstat_parser_t *parser, const char *
         retval = READSTAT_ERROR_PARSE;
         goto cleanup;
     }
-    /* The metadata scan may skip trailing pages after the last observation. */
-    if (hinfo->page_count > (ctx->file_size - hinfo->header_size) / hinfo->page_size) {
-        retval = READSTAT_ERROR_READ;
-        goto cleanup;
-    }
 
     ctx->u64 = hinfo->u64;
     ctx->little_endian = hinfo->little_endian;
@@ -1598,6 +1617,9 @@ readstat_error_t readstat_parse_sas7bdat(readstat_parser_t *parser, const char *
         goto cleanup;
     }
 
+    if ((retval = sas7bdat_check_last_page(ctx, hinfo)) != READSTAT_OK) {
+        goto cleanup;
+    }
     if ((retval = sas7bdat_parse_meta_pages_pass1(ctx, 0, 1)) != READSTAT_OK) {
         goto cleanup;
     }

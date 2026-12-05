@@ -18,16 +18,20 @@ counts above INT_MAX immediately after decoding the count, before upstream
 This first version supports files larger than 4 GiB, but does not claim support
 for more than 2,147,483,647 physical observations.
 
-Before scanning metadata, the SAS7BDAT reader checks that the file contains
-at least one declared page and enough bytes for every declared page. It uses
-the file size already obtained at open. A zero-row table still has a page
-describing its columns.
+The SAS7BDAT reader requires at least one declared page. A zero-row table
+still has a page describing its columns.
 
 Text metadata is collected on demand. The initial forward scan collects all
 text blocks on the first observation-bearing page and then stops. A missing
 text-block reference completes the remaining legacy forward scan followed by
 the legacy backward scan once, preserving text-block ordering. A separate
 page buffer and saved file position protect the active parser during fallback.
+If the final declared page is short, the reader checks the two-byte page
+type against the same rules used by upstream's metadata scan. A missing type
+or an incomplete metadata page fails at open. A DATA or COMP page may be
+short if its body is never needed. Row decoding still requires every page
+it reads to be complete. This check uses the file size obtained at open
+and only seeks to the page type when the final page is partial.
 Reference-index and bounds validation, including zero-length references,
 remain unchanged. No row decoding or date/time conversion logic is changed.
 
