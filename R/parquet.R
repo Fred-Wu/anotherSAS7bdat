@@ -33,10 +33,16 @@
 #'   overrides, or `NULL` (default). Supported type names are `numeric`
 #'   (including integer-valued SAS numbers), `character`, `date`, `datetime`,
 #'   and `time`, each with a single logical value. The optional `columns`
-#'   entry is a named logical vector of individual output column settings.
+#'   entry is a named logical vector of column settings. Names may be exact
+#'   column names, quoted 1-based positions (e.g. `"4"`), inclusive positional
+#'   ranges (e.g. `"1:3"`), or inclusive named ranges (e.g. `"ID:NAME"`).
+#'   Positions and ranges follow the original SAS column order when
+#'   `columns = NULL`, or the order specified by the `columns` selection
+#'   otherwise. Generated missing-tag columns are not included in positions
+#'   or ranges but can be addressed by their exact names. Exact names take
+#'   precedence over selector syntax. Overlapping selectors must agree.
 #'   Column overrides take precedence over type overrides, which take
-#'   precedence over `use_dictionary`. Column names must match the selected
-#'   output schema, including generated missing-tag columns. With
+#'   precedence over `use_dictionary`. With
 #'   `dates = FALSE`, SAS dates, datetimes and times are treated as numeric.
 #'   Generated missing-tag columns are treated as character. Dictionary
 #'   encoding is lossless; settings may affect conversion time and file size.
@@ -242,12 +248,9 @@ validate_parquet_dictionary <- function(use_dictionary, dictionary_encoding) {
 parquet_dictionary_settings <- function(field_names, source_columns, dates,
                                         use_dictionary, dictionary_encoding) {
   if (!length(dictionary_encoding)) return(unname(use_dictionary))
-  columns <- dictionary_encoding[["columns"]]
-  unknown <- setdiff(names(columns), field_names)
-  if (length(unknown)) {
-    stop(sprintf("Unknown `dictionary_encoding$columns` names: %s.",
-                 paste(unknown, collapse = ", ")), call. = FALSE)
-  }
+  overrides <- parquet_dictionary_columns(
+    field_names, source_columns$name, dictionary_encoding[["columns"]]
+  )
   if (!length(field_names)) return(unname(use_dictionary))
 
   types <- rep("character", nrow(source_columns))
@@ -264,10 +267,49 @@ parquet_dictionary_settings <- function(field_names, source_columns, dates,
   for (type in setdiff(names(dictionary_encoding), "columns")) {
     settings[types == type] <- unname(dictionary_encoding[[type]])
   }
-  if (length(columns)) {
-    settings[match(names(columns), field_names)] <- unname(columns)
-  }
+  selected <- !is.na(overrides)
+  settings[selected] <- overrides[selected]
   settings
+}
+
+# Resolve positions and ranges against selected SAS input columns, excluding
+# generated fields. Map the selected input names onto the actual writer schema.
+parquet_dictionary_columns <- function(field_names, input_names, columns) {
+  overrides <- rep(NA, length(field_names))
+  for (i in seq_along(columns)) {
+    selector <- names(columns)[i]
+    positions <- match(selector, field_names)
+    if (is.na(positions)) {
+      if (grepl("^[0-9]+(:[0-9]+)?$", selector)) {
+        ends <- as.numeric(strsplit(selector, ":", fixed = TRUE)[[1L]])
+        if (any(!is.finite(ends) | ends < 1 | ends > length(input_names))) {
+          stop(sprintf("Out-of-range `dictionary_encoding$columns` selector: %s.",
+                       selector), call. = FALSE)
+        }
+        selected <- seq.int(ends[1L], ends[length(ends)])
+      } else {
+        ends <- strsplit(selector, ":", fixed = TRUE)[[1L]]
+        selected <- NA_integer_
+        if (length(ends) == 2L && all(nzchar(ends)) &&
+            !endsWith(selector, ":")) {
+          selected <- match(ends, input_names)
+          if (!anyNA(selected)) selected <- seq.int(selected[1L], selected[2L])
+        }
+        if (anyNA(selected)) {
+          stop(sprintf("Unknown `dictionary_encoding$columns` selector: %s.",
+                       selector), call. = FALSE)
+        }
+      }
+      positions <- match(input_names[selected], field_names)
+    }
+    value <- columns[[i]]
+    if (any(!is.na(overrides[positions]) & overrides[positions] != value)) {
+      stop(sprintf("Conflicting `dictionary_encoding$columns` selector: %s.",
+                   selector), call. = FALSE)
+    }
+    overrides[positions] <- value
+  }
+  overrides
 }
 
 # Collect after 256 MiB of cumulative export capacity, then start a new interval.

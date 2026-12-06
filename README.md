@@ -185,6 +185,16 @@ sas7bdat_to_parquet(
 )
 ```
 
+The named logical vector also accepts quoted 1-based column positions
+and inclusive ranges. For example, `c("1:3" = TRUE, "4" = FALSE, "7:9" = TRUE)`
+selects positional ranges, and `c("ID:NAME" = FALSE, "AGE" = TRUE)`
+selects a named range and a single column (provided the selections do not
+conflict). Positions and ranges follow the original SAS column order when
+`columns = NULL`, or the order specified by `columns` when selecting a subset.
+Generated missing-tag columns do not count towards positions or ranges, but
+can be addressed by their exact names. Exact names take precedence over
+selector syntax, and overlapping selections with different settings are rejected.
+
 Individual column settings override type settings, which override
 `use_dictionary`. With `dates = FALSE`, SAS temporal values are numeric;
 generated missing-tag columns are character. These lossless encoding settings

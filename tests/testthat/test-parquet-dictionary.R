@@ -57,6 +57,51 @@ test_that("dictionary precedence follows output order, types and generated tags"
                        list(columns = c(sex = TRUE))), "Unknown", fixed = TRUE)
 })
 
+test_that("dictionary selectors use the SAS input order", {
+  select <- anotherSAS7bdat:::parquet_dictionary_columns
+  fields <- c("ID", "SEX", "AGE", "NAME", "DATE", "TEXT", "X", "Y", "Z")
+  expect_identical(select(fields, fields, c("1:3" = TRUE, "4" = TRUE, "7:9" = FALSE)),
+                   c(TRUE, TRUE, TRUE, TRUE, NA, NA, FALSE, FALSE, FALSE))
+  expect_identical(select(fields, fields, c("ID:NAME" = FALSE, "AGE" = FALSE,
+                                            "7:9" = TRUE)),
+                   c(FALSE, FALSE, FALSE, FALSE, NA, NA, TRUE, TRUE, TRUE))
+  expect_identical(select(fields, fields, c("9:7" = FALSE, "NAME:SEX" = TRUE)),
+                   c(NA, TRUE, TRUE, TRUE, NA, NA, FALSE, FALSE, FALSE))
+  # Selected input columns follow the user's selection order. Appended tag
+  # fields do not change the positional or named-range selector universe.
+  input <- c("NAME", "AGE", "ID")
+  output <- c(input, "AGE__sas_missing", "ID__sas_missing")
+  expect_identical(select(output, input, c("1:2" = TRUE, "3" = FALSE,
+                                           ID__sas_missing = TRUE)),
+                   c(TRUE, TRUE, FALSE, NA, TRUE))
+  expect_identical(select(output, input, c("ID:NAME" = FALSE)),
+                   c(FALSE, FALSE, FALSE, NA, NA))
+  expect_error(select(output, input, c("4" = TRUE)), "Out-of-range", fixed = TRUE)
+  expect_error(select(output, input, c("1:4" = TRUE)), "Out-of-range", fixed = TRUE)
+  expect_error(select(output, input, c("NAME:ID__sas_missing" = TRUE)),
+               "Unknown", fixed = TRUE)
+  expect_error(select(output, input, c("SEX" = TRUE)), "Unknown", fixed = TRUE)
+  # Literal names win over selector syntax.
+  literal <- c("ID", "4", "ID:NAME", "NAME")
+  expect_identical(select(literal, literal, c("4" = TRUE, "ID:NAME" = FALSE)),
+                   c(NA, TRUE, FALSE, NA))
+  expect_identical(select("ID", "ID", c("1:1" = TRUE)), TRUE)
+  expect_identical(select(character(), character(), NULL), logical())
+  for (selector in c("0", "10", "1:10", "0:2", "999999999999999999999999:1")) {
+    expect_error(select(fields, fields, setNames(TRUE, selector)), "Out-of-range",
+                 fixed = TRUE)
+  }
+  for (selector in c("id", "ID:MISSING", "1:AGE", "ID:NAME:", ":ID", "ID:",
+                     "-1", "1.5", "1::3")) {
+    expect_error(select(fields, fields, setNames(TRUE, selector)), "Unknown",
+                 fixed = TRUE)
+  }
+  expect_error(select(fields, fields, c("1:3" = TRUE, "AGE" = FALSE)),
+               "Conflicting", fixed = TRUE)
+  expect_error(select(fields, fields, c("ID:NAME" = TRUE, "2:5" = FALSE)),
+               "Conflicting", fixed = TRUE)
+})
+
 test_that("dictionary settings control actual Parquet output without changing values", {
   skip_if_not_installed("arrow", "18.1.0")
   skip_if_not(arrow::arrow_with_parquet(), "Arrow was built without Parquet support")
@@ -81,7 +126,7 @@ test_that("dictionary settings control actual Parquet output without changing va
                      dictionary_encoding = list(character = TRUE)),
     code_only = list(use_dictionary = TRUE,
                      dictionary_encoding = list(numeric = FALSE, character = FALSE,
-                                                columns = c(code = TRUE)))
+                                                columns = c("1:1" = TRUE)))
   )
   sizes <- setNames(numeric(length(cases)), names(cases))
   for (name in names(cases)) {
@@ -123,7 +168,8 @@ test_that("dictionary overrides preserve reordered columns, temporal values and 
       output = output, use_dictionary = FALSE,
       dictionary_encoding = list(
         numeric = TRUE, date = TRUE, datetime = FALSE, time = TRUE,
-        character = TRUE, columns = c(id = FALSE, id__sas_missing = FALSE)
+        character = TRUE,
+        columns = c("3" = FALSE, "recorded_at:text" = TRUE, id__sas_missing = FALSE)
       )
     )))
     expect_identical(result$missing_tag_columns, expected$missing_tag_columns)
@@ -141,7 +187,15 @@ test_that("invalid dictionary overrides do not publish incomplete files", {
   output <- file.path(directory, "out.parquet")
   expect_error(sas7bdat_to_parquet(example_path("rle"), output, columns = "id",
                    dictionary_encoding = list(columns = c(text = TRUE))),
-               "Unknown `dictionary_encoding$columns` names: text.", fixed = TRUE)
+               "Unknown `dictionary_encoding$columns` selector: text.", fixed = TRUE)
+  expect_error(sas7bdat_to_parquet(example_path("rle"), output, columns = "id",
+                   missing_tags = TRUE,
+                   dictionary_encoding = list(columns = c("1:2" = TRUE))),
+               "Out-of-range", fixed = TRUE)
+  expect_error(sas7bdat_to_parquet(example_path("rle"), output,
+                   columns = c("id", "text"),
+                   dictionary_encoding = list(columns = c("1:2" = TRUE, id = FALSE))),
+               "Conflicting", fixed = TRUE)
   expect_length(list.files(directory, all.files = TRUE, no.. = TRUE), 0)
   local_mocked_bindings(
     native_open = function(...) stop("reader opened for invalid dictionary settings"),

@@ -72,10 +72,16 @@ existing behaviour. Set to \code{FALSE} to disable it by default.}
 overrides, or \code{NULL} (default). Supported type names are \code{numeric}
 (including integer-valued SAS numbers), \code{character}, \code{date}, \code{datetime},
 and \code{time}, each with a single logical value. The optional \code{columns}
-entry is a named logical vector of individual output column settings.
+entry is a named logical vector of column settings. Names may be exact
+column names, quoted 1-based positions (e.g. \code{"4"}), inclusive positional
+ranges (e.g. \code{"1:3"}), or inclusive named ranges (e.g. \code{"ID:NAME"}).
+Positions and ranges follow the original SAS column order when
+\code{columns = NULL}, or the order specified by the \code{columns} selection
+otherwise. Generated missing-tag columns are not included in positions
+or ranges but can be addressed by their exact names. Exact names take
+precedence over selector syntax. Overlapping selectors must agree.
 Column overrides take precedence over type overrides, which take
-precedence over \code{use_dictionary}. Column names must match the selected
-output schema, including generated missing-tag columns. With
+precedence over \code{use_dictionary}. With
 \code{dates = FALSE}, SAS dates, datetimes and times are treated as numeric.
 Generated missing-tag columns are treated as character. Dictionary
 encoding is lossless; settings may affect conversion time and file size.}
