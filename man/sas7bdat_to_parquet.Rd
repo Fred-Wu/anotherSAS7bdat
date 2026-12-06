@@ -64,29 +64,17 @@ in interactive R sessions and hides it when running via \code{Rscript}.
 Progress uses the SAS row count and updates after each batch is written.
 It reaches 100\% only after the completed output file is published.}
 
-\item{use_dictionary}{A logical value controlling the default Parquet
-dictionary encoding for all columns. The default, \code{TRUE}, preserves the
-existing behaviour. Set to \code{FALSE} to disable it by default.
-Enabling it allows dictionary encoding; Arrow may fall back to plain
-encoding if a dictionary grows too large.}
+\item{use_dictionary}{Logical (\code{TRUE} or \code{FALSE}). Default dictionary
+encoding setting for all columns; defaults to \code{TRUE}.}
 
-\item{dictionary_encoding}{Optional named list of dictionary encoding
-overrides, or \code{NULL} (default). Supported type names are \code{numeric}
-(including integer-valued SAS numbers), \code{character}, \code{date}, \code{datetime},
-and \code{time}, each with a single logical value. The optional \code{columns}
-entry is a named logical vector of column settings. Names may be exact
-column names, quoted 1-based positions (e.g. \code{"4"}), inclusive positional
-ranges (e.g. \code{"1:3"}), or inclusive named ranges (e.g. \code{"ID:NAME"}).
-Positions and ranges follow the original SAS column order when
-\code{columns = NULL}, or the order specified by the \code{columns} selection
-otherwise. Generated missing-tag columns are not included in positions
-or ranges but can be addressed by their exact names. Exact names take
-precedence over selector syntax. Overlapping selectors must agree.
-Column overrides take precedence over type overrides, which take
-precedence over \code{use_dictionary}. With
-\code{dates = FALSE}, SAS dates, datetimes and times are treated as numeric.
-Generated missing-tag columns are treated as character. Dictionary
-encoding is lossless; settings may affect conversion time and file size.}
+\item{dictionary_encoding}{A named list of logical values (\code{TRUE} or \code{FALSE}),
+or \code{NULL} (default). Type entries are \code{numeric}, \code{character},
+\code{date}, \code{datetime}, and \code{time}. The optional \code{cols} entry is a named
+logical vector, e.g. \code{c(id = FALSE, age_group = TRUE)}.
+Type settings override \code{use_dictionary}; settings in \code{cols} override
+type settings.
+\code{cols} also accepts positions and inclusive ranges.
+See Details for column selectors.}
 }
 \value{
 An invisible list containing \code{path}, \code{rows}, \code{chunks}, \code{completed},
@@ -136,6 +124,22 @@ Conversion writes a temporary file in the output directory and publishes
 it only after reading and writing finish successfully. Errors and interrupts
 close the reader and remove the incomplete temporary output. Empty SAS files
 produce a valid empty Parquet file with the selected schema.
+
+Dictionary column selectors accept names, positions, and inclusive ranges.
+Use quoted positions and ranges as names in \code{cols}:
+
+\if{html}{\out{<div class="sourceCode r">}}\preformatted{dictionary_encoding = list(
+  cols = c("4" = FALSE, "1:3" = FALSE, "id:age_group" = FALSE)
+)
+}\if{html}{\out{</div>}}
+
+Positions and ranges follow SAS column order, or the order supplied to
+\code{columns} when selecting a subset.
+Exact names take precedence; overlapping selectors must agree. Generated
+missing-tag columns can be selected by name only and use the \code{character}
+setting. With \code{dates = FALSE}, temporal columns use the \code{numeric} setting.
+Dictionary encoding is lossless and can affect conversion time and file
+size. Arrow may use plain encoding if a dictionary grows too large.
 }
 \examples{
 if (requireNamespace("arrow", quietly = TRUE) &&

@@ -1,0 +1,206 @@
+{
+  "date": "2026-12-06",
+  "timezone": "Australia/Sydney",
+  "system": {
+    "os": "Windows 11 Enterprise",
+    "processor": "Intel Core i7-1370P",
+    "ram_gb": 32,
+    "r": "4.6.1",
+    "compiler": "Rtools45 GCC 14.2.0"
+  },
+  "packages": {
+    "anotherSAS7bdat_009": {
+      "version": "0.0.9",
+      "installation": "source",
+      "source": "https://cran.r-project.org/src/contrib/anotherSAS7bdat_0.0.9.tar.gz",
+      "source_sha256": "edd4ca7746da03117ce0fb3152a70c6687722f13e4b30cac945df2cfd7df5bf9"
+    },
+    "anotherSAS7bdat_010": {
+      "version": "0.1.0",
+      "installation": "source",
+      "base_commit": "e78d802e3bfaf65f6d1c2108c656d0a6e4984e70",
+      "source_changes": "Working source: rename dictionary_encoding$columns to dictionary_encoding$cols and simplify argument documentation.",
+      "parquet_r_sha256_lf": "79e10db4ad55f446967eac985cc67f2631717334b2a5b292b8459abb0cb566f6"
+    },
+    "haven": "2.6.0",
+    "arrow": "25.0.1",
+    "data_table": "1.18.6.1",
+    "digest": "0.6.39"
+  },
+  "fixture": {
+    "file": "common.sas7bdat",
+    "rows": 1000000,
+    "columns": 92,
+    "composition": {
+      "hashed_ids": 2,
+      "dates": 6,
+      "datetimes": 6,
+      "numeric_values": 54,
+      "numeric_groupings": 12,
+      "text_categories": 12
+    },
+    "bytes": 809172992,
+    "seed": 20261206,
+    "sha256": "857f68ec6c60dbe7b9219aa2694f668dc759440dbf7ac08c1c3f1bf5533fdf90",
+    "column_value_sha256": {
+      "id": "e6c5f2c21ed5637665a8bda586eccf80d06613908609677006e75bd3df20793b",
+      "encounter_id": "8d138ab362fdc8d580fb3773666254fec3a708961790590c19b177349a16ed6c",
+      "birth_date": "6da4f8e44f4efc1e1c69f93fe66e29a6a1aebb063941cde67dd3dd26975b6c48",
+      "visit_date": "b077fa8f6d9f39a9b157d3f039e2246c819fcad4b38c0ef060835c8bf0c91891",
+      "referral_date": "638226f8286e791288b144dfb23a307c883fa93293579a9fc07e32f3b7e02b79",
+      "appointment_date": "13c1499051c9e8746c98fb2d65e9acadb1a12bd5997561c906c9f785dcff5270",
+      "diagnosis_date": "5088ef864c9d8185ed45c6aa901d857cd037ed94d1b6e714ae282690d39fbedb",
+      "followup_date": "9290dd34eb43851c018acd5300ca890a791233810a6147a9fbe245b044abe2e7",
+      "admitted_at": "b5b37b2f36703723ac2df68764a59fc9c07acf7e6154494fe44493c6a2f17d23",
+      "discharged_at": "4d7814610ff669752f61e58d1c9ffe1bbd1fea876d56ee60e496a3422071956f",
+      "arrival_at": "36e1e3c7a5beb1cbe0a8621e094c148812bbe0dcac1db92bbac27abfc37a4124",
+      "triage_at": "504f64cebdff16065d8e03fa3d5aca174a8a564b49dc9258c6b887925530ad4b",
+      "seen_at": "c2a0fca542a087d27a5a2c940c5165bcd8efd1f2cf759d70604a6d5da8f96e0c",
+      "recorded_at": "648d11eb605f65ee528f89ec2fde3e09245249e0a1a675739217398d3164005e",
+      "age": "ef9a48e0004eedb3dbe522356d6f0b005b9e1ee832821c81e35a0e9cb9b91600",
+      "height_cm": "f9899b11ddd6bc752561aab1fd94ff5db067b58c041d36d5a8ce5f4cfa7ba38b",
+      "weight_kg": "7ef07a6a34370a6154f35186fbcb2723062597e0236416dcba18316498d143de",
+      "systolic_bp": "fc0178ee69e799d985b6d6b6dd884b407d5281c8b85a20a349fb2decb5197d7f",
+      "diastolic_bp": "fecf2e8c4255aef089d85dc0c0d29f0b71e2a87200e9b53fcf2c691dd8b812ea",
+      "glucose": "92969fcaf2d330c45209232a9d1ac903cb778e1973346713ee97228be8f70f86",
+      "cholesterol": "43b60d97d922263660c3042f1bb2ed5ffd6c117b4dd7bee47c9210052c7e2032",
+      "creatinine": "aecaa074520e33303a1bab364afd106647c8f307a59314a8e05b3aa045000703",
+      "cost": "8a0bb67fdbe6669830bfcf9aa1abf9501f6eed062a5a21731df5a6206cb1301b",
+      "temperature_c": "253da47389f22e28cdfe631d63776cc97d62514bd7859a5a0a65f297f54820dc",
+      "heart_rate": "d083670fdb1bc38e1bd46cbb4694baeb7cdf641aa5069a665f9ab1f7dac0befa",
+      "respiratory_rate": "a84b43392181647dff22e33e5d7d37d0f31269ab29f8b25449624d49cf23be87",
+      "oxygen_saturation": "632190695e588184d3078b0f02363f845c3806aac9a750efa762c8944bcedea3",
+      "haemoglobin": "8571cb43f1f5dc6d636414f84a25ea1472da05f18a0c4430a01612a440be58cc",
+      "white_cell_count": "c40fc233d746cf1f75ac09d51e2727395980d02a9b4dc8517139f3d41ea2b24c",
+      "platelet_count": "2f20d9ba7347a3afe830c545dc93a42955af7fe86080a814b14ab01db5177500",
+      "sodium": "460abcbf8e8a885a88add44bcffca2f3e33964608b7144dfccac473a471489f4",
+      "potassium": "6679f829311f11e80f991f54c8f29cf6ce5d5bf2583597927de7d0fced84678d",
+      "chloride": "fc5fc2ea7b7212efbe0356d14b9b562ded367e44cd1b321aab434565d153f769",
+      "bicarbonate": "35382e04d303a80f5e93c1040afd7edf93819a90d8bb3eb0df9531cce65d2627",
+      "urea": "759d26d99766bb2711baf1d7d2c93d5cfe5f21767c2899c70ca88c66cabb3ac4",
+      "egfr": "59ee2fad4d624a1a8dff31e7633c3545c6142161c47951e9c37cf3f512514c6c",
+      "albumin": "b8e1365ce3bbc754746935b217fc5274d94d665d988da291e68618ab96fdc282",
+      "bilirubin": "d1fc0f3f75f268784fcef09a80caa2cd0baea1c1992435a28302372830caa64c",
+      "alt": "c2f2c555b5c1622d26f718a0765248e628cbcbba3408c0626a66203af0896eff",
+      "ast": "4bf054748c12ff4429a368e37f7e2ba68261a4b916e36f894eb46d188340545e",
+      "alp": "5b0b40f1c0f877e5c31e7a45cf33862c6f8311b9a977090c3f89c05ae8f4a7c8",
+      "calcium": "845d336c8bb27497856cdc67563c94a96210059a7ccd3a7901e91279ad3b3550",
+      "magnesium": "f18a868d4a213e18271f732ff9fa07731b9ce6318a464c15718ef5e3a3d7dddb",
+      "phosphate": "1ecd1ec03426cc491601c0fcea25e813faea36b8dcfbe42886848382bf5d960d",
+      "lactate": "339e8e50df59f82f38351b4ced29acc245ba29ca250183780816c635cd3abde4",
+      "crp": "ccbe84699f1ef77653ae20a722230fcc9660e21ddac423d84c0495e42da9dd72",
+      "hba1c": "d7a58c8b22a02a074cfd7be943f643f083ffaba13ed491faf6a5779ca51ce9f2",
+      "triglycerides": "a93fc1c58d8534ce7237896c09f929d8f897cb028d2c86986216cf1ded1b2383",
+      "hdl_cholesterol": "2b90074e7197b24f03b052753655b1f355aac4fe5e4ba7f2bc417ea6664a13f7",
+      "ldl_cholesterol": "8fdc56df1a50faf171dc70b24521015685f8ccd6253dabbcd3eacf107e42d9d3",
+      "ferritin": "b8c7e49aa6094378b15c145356d61b2f238b38d439754e7ccd95b18523079678",
+      "tsh": "ba63996481f240d18873feed8403c4091653e4efcf54f1f710b68d4e7e164446",
+      "vitamin_d": "2b293ac3d517377d63d7710ff5c230174efa3cc906b0e289af18423b8032437c",
+      "bmi": "61430ead6dded14907dc0d6e0985dfae057d1b42de03000382a6af9e5f161973",
+      "waist_cm": "b72d54253ef52d23ef6d4fdf70c70cc1520e26b6abebf6a86f30bb9394ea61cd",
+      "pain_score": "de6cc40df328036aa19a7c25a45936ee8a19f1b23bc7cc0975956ef8c6a394db",
+      "mobility_score": "ef0b6cdb08d2cd1c7896d519851ff04f884bece0c3f1e84035ca19b9e851456f",
+      "wait_minutes": "529feb75b053638b5f4e80ad6398280e40d0f02ea35f2009a781e89eabe46729",
+      "treatment_minutes": "9ca6a4fc34841ffea637bf9149eed54aa2d50fbdf25a7bf1fa9b3d0c44111513",
+      "travel_km": "a5b1f954d93b096528b8120b687e2ea8075a67d82e1384d51e2ac0bc32617899",
+      "medication_dose": "66c352681fd702456ac13b1b415c1d7900fcbe23b86f95c32cf58d7ceff63c78",
+      "fluid_volume_ml": "4aa5849a3b58e5d9068fbdac6048ad49d44facfb5412a5e9889a22b256bfe417",
+      "length_of_stay_hours": "ed662cbdbec95d71d364089c2b2961f666dc6ac520d2436fcfa53761e01006e9",
+      "procedure_count": "ab2c3024af4641cc4001956df3d4637cd4867c509a89cbd3739088eb539792e8",
+      "medication_count": "c2c623032cdeeaba950405de18ce70d5a43b4c1e072d84d34b188ee0d46aa8e6",
+      "previous_visits": "5a6893176b3be7b400523058a6fef006a265bc96f187ba6f691b83bb164dcd36",
+      "claim_amount": "5aa5500269c05248bad8941bb5182cec9bfa34eae48bf9f5a54c50fab7e44563",
+      "out_of_pocket": "a16867e7290bc4915e31da37656b146344439009b273635dceaf3a48ab251c25",
+      "age_group": "ed45a412e0d3889735bf09736fe1e115a09c38cacaac299f107d2df7bf5016e8",
+      "region_code": "e368df38e1a3a2064914a167fd06ab5acb9808a3699ad97e9613f566dbdb57cc",
+      "risk_group": "497405dbd02967e8a337234ffd2cdaaabdba67698b010b937bae26e2c22c0ef5",
+      "triage_category": "ceb2ce9bd1cb8416158f73d67e30ababe804e0752da8964cb608462fa7c929b0",
+      "diagnosis_group": "4cfefeae3cec8558e9886fe9a2b74f6305759b5d72bf68f4c06c5dda8f13c740",
+      "procedure_group": "b97cf7d54882ae5ce461689208910ab4f82713892a0dc13ae7a8f3b6d6107e0c",
+      "provider_group": "e1c11fd0579551bc51ab4e976a0db3189a724a9875ed471680bb4e7a2a6daa39",
+      "funding_group": "1969aa3fddb7dc7a5a2add518469ff60314777e6c50c6ab127de007ad2f3427c",
+      "severity_group": "96fd955e3802cdafafcc9f711f75c6dbecfbe8337c800dd7b8ca2773f19fc161",
+      "deprivation_quintile": "ce5e1265c9ecebc0c3aa3d7bbb267e2973538b2bd712a8df34f43172b1242521",
+      "remoteness_group": "75513b2b3ce1493508c979f7435bdeaf9c9417bb168f080a3f85c62b3ccbb8bb",
+      "outcome_code": "84b278a69a094078cba020c077463bca3cf66bb3c2f0c274079e96bb374e26b0",
+      "sex": "163186c1801dae1a1166e92f3be23e47a5362d350de82cca4dca85a53ed4759d",
+      "visit_type": "cae5206d57d66774e0c65bbb30d51ff9cb63a558f5c3a3ebd9aa6e4d6b903461",
+      "site": "d02e4e3f3d774c4712ffd069c020272bf873e6d30456d5b09f06c42b7e8295b8",
+      "admission_type": "48f920e0f9b5f50f564883cdb8bed927d453b3d3d05523b482a8d58fca9e0e83",
+      "discharge_destination": "e3c3c00abf489f325749200c45c69f4139738b054b8553a2c020dfcf4b39c349",
+      "insurance_type": "5edf6f026a5816e46f7609db9c08297102ad154b25a15eb8efa5504a199ba713",
+      "smoking_status": "62c72116f7d3c37a0b754929979ec0c300257af890e9e4f51508804d22387862",
+      "employment_status": "dbe3bfa01eb17d39796d029a7acd8c3d577ad27c52b1909734469eabb4b2b94a",
+      "marital_status": "29dd2ce7665c14f0ac3605f1fa473035ad131feef47187e46992a7b03bd0b078",
+      "country_group": "55e4d4d2da53a29fbf96d3cce1c7cc9b17c9e91044f069532d704322418ea227",
+      "language_group": "8cecab934eccbf1c29440d38e761e2c265dd31e1e4a481ccb71f2969d2920d6b",
+      "service_line": "7ff61145fb52c7957ec7d1a32af12dd662509ef176d0c6e09cecacee8fa7622a"
+    }
+  },
+  "settings": {
+    "chunk_rows": 100000,
+    "chunk_bytes": null,
+    "dates": true,
+    "compression": "snappy",
+    "missing_tags": false,
+    "progress": false,
+    "selected_off": {
+      "use_dictionary": true,
+      "dictionary_encoding": {
+        "cols": {
+          "id": false,
+          "encounter_id": false,
+          "admitted_at:recorded_at": false,
+          "age:out_of_pocket": false
+        }
+      }
+    },
+    "numeric_off": {
+      "use_dictionary": true,
+      "dictionary_encoding": {
+        "numeric": false,
+        "datetime": false,
+        "cols": {
+          "id": false,
+          "encounter_id": false
+        }
+      }
+    },
+    "none": {
+      "use_dictionary": false,
+      "dictionary_encoding": null
+    }
+  },
+  "timing": {
+    "samples_file": "compare-samples.csv",
+    "summary_file": "summary.csv",
+    "repetitions": 5,
+    "process": "Fresh R process for each sample",
+    "warmup": "One full untimed run per sample",
+    "order": "Original comparison randomised within each repetition (seed 20261206); selected-columns was measured afterward; numeric-off and all-disabled were then measured together with randomised order (seed 20261206).",
+    "includes": "Full public API call; normal automatic and package-requested GC; rbindlist for SAS-to-R",
+    "excludes": "Process startup, warm-up, explicit pre-run GC, generation, validation, deletion"
+  },
+  "validation": {
+    "samples_file": "validate-samples.csv",
+    "encoding_results": {
+      "selected_off": ["encoding-verification.csv", "encoding-verification.log"],
+      "numeric_off": ["encoding-verification.log"],
+      "none": ["encoding-verification.log"]
+    },
+    "encoding_method": "Separate checks using parquet_dictionary_flags() from tests/testthat/helper-parquet.R. The benchmark validate action checks dimensions, values and types.",
+    "all_seven_cases": "All values and date/datetime classes match the generated input",
+    "parquet_selected_off": "The two IDs, six datetimes and 54 numeric measurement columns have dictionaries disabled; the 30 date and categorical columns use dictionaries in all ten row groups",
+    "parquet_numeric_off": "The 66 numeric columns, two IDs and six datetimes have dictionaries disabled; only six dates and 12 text categories use dictionaries in all ten row groups",
+    "parquet_none": "Dictionary encoding is disabled for all 92 columns in all ten row groups",
+    "dictionary_assertions_passed": 206,
+    "full_suite_assertions_passed": 1492,
+    "full_suite_skipped_tests": 0
+  },
+  "reproduction": {
+    "script": "tools/benchmark-release.R",
+    "script_sha256_lf": "abaa934e7b10a0739c4d29d2fc89d46d02ae1ba832d28a4902c557e979204236",
+    "setup": "Create WORK; install CRAN 0.0.9 into WORK/libraries/cran009, the working source accompanying these results into WORK/libraries/release010, and haven 2.6.0 into WORK/libraries/deps. Make Arrow, data.table and digest available to both installs. The source is based on e78d802 with the cols rename; verify the R/parquet.R checksum above.",
+    "commands": ["Rscript --vanilla tools/benchmark-release.R generate WORK 1000000", "Rscript --vanilla tools/benchmark-release.R validate WORK", "Rscript --vanilla tools/benchmark-release.R compare WORK 5"]
+  }
+}

@@ -166,112 +166,133 @@ unlink(output)
 
 ### Dictionary encoding
 
-Parquet dictionary encoding is enabled by default. Set `use_dictionary = FALSE`
-to disable it by default, or use `dictionary_encoding` to override settings by
-type and individual output column:
+Dictionary encoding stores repeated values as integer codes that refer to a
+dictionary of the original values. This can reduce Parquet file size for
+columns such as `sex` or `age_group`. For mostly unique values, building the
+dictionary can increase conversion time and file size.
+
+`use_dictionary = TRUE` (default) enables dictionary encoding for all columns;
+`FALSE` disables it. Use `dictionary_encoding` to change that setting for
+specific types or columns.
+
+<table>
+<tr>
+<th>Disable selected types</th>
+<th>Enable selected columns</th>
+</tr>
+<tr>
+<td valign="top">
 
 ```r
 sas7bdat_to_parquet(
-  path, output,
+  ...,
   use_dictionary = TRUE,
   dictionary_encoding = list(
     numeric = FALSE,
-    character = TRUE,
-    date = TRUE,
     datetime = FALSE,
-    time = FALSE,
-    columns = c(id = TRUE, text = FALSE)
+    time = FALSE
   )
 )
 ```
 
-The named logical vector also accepts quoted 1-based column positions
-and inclusive ranges. For example, `c("1:3" = TRUE, "4" = FALSE, "7:9" = TRUE)`
-selects positional ranges, and `c("ID:NAME" = FALSE, "AGE" = TRUE)`
-selects a named range and a single column (provided the selections do not
-conflict). Positions and ranges follow the original SAS column order when
-`columns = NULL`, or the order specified by `columns` when selecting a subset.
-Generated missing-tag columns do not count towards positions or ranges, but
-can be addressed by their exact names. Exact names take precedence over
-selector syntax, and overlapping selections with different settings are rejected.
+</td>
+<td valign="top">
 
-Individual column settings override type settings, which override
-`use_dictionary`. With `dates = FALSE`, SAS temporal values are numeric;
-generated missing-tag columns are character. These lossless encoding settings
-may affect conversion time and file size.
-Enabling dictionary encoding does not guarantee its use for every data page:
-Arrow may fall back to plain encoding if a dictionary grows too large.
+```r
+sas7bdat_to_parquet(
+  ...,
+  use_dictionary = FALSE,
+  dictionary_encoding = list(
+    cols = c(
+      sex = TRUE,
+      age_group = TRUE,
+      region_code = TRUE
+    )
+  )
+)
+```
+
+</td>
+</tr>
+</table>
+
+Type settings are `numeric`, `character`, `date`, `datetime`, and `time`.
+`cols` accepts names, positions (`"4"`) and inclusive ranges (`"1:3"` or
+`"id:age_group"`). See `?sas7bdat_to_parquet` for details.
 
 ## Benchmarks
 
-These benchmarks primarily compare anotherSAS7bdat 0.0.9 and 0.1.0 using
-synthetic data, rather than establish universally optimal chunk settings.
-For very large datasets, use a larger `chunk_rows` value and leave
-`chunk_bytes = NULL` if available memory permits.
+- **SAS to Parquet:** `chunk_rows = 100000L`, `chunk_bytes = NULL`,
+  `dates = TRUE`, `compression = "snappy"`, `missing_tags = FALSE`,
+  `progress = FALSE`.
+- **SAS to R:** `chunk_rows = 100000L`, `chunk_bytes = NULL`, `dates = TRUE`;
+  chunks combined with `data.table::rbindlist()`.
+- **haven:** `haven::read_sas(path, progress = FALSE)`.
 
-- **SAS to Parquet:** `chunk_rows = 100000L`, `chunk_bytes` = `NULL` / `"8 MiB"` /
-  `"16 MiB"` / `"64 MiB"`, `dates = TRUE`, `compression = "snappy"`,
-  `missing_tags = FALSE`, `progress = FALSE`.
-- **SAS to R:** `chunk_rows = 100000L`, `chunk_bytes` = `NULL` / `"8 MiB"` /
-  `"16 MiB"` / `"64 MiB"`, `dates = TRUE`.
-- **Haven:** `haven::read_sas(path, progress = FALSE)`.
+**Benchmark date: 6 December 2026.**[^benchmark-system]
 
-**Benchmark date: 5 December 2026.**[^benchmark-system]
+One synthetic, uncompressed `.sas7bdat` file generated with
+`haven::write_sas()` contains 1,000,000 rows and 92 columns:
 
-The benchmarks used two synthetic, uncompressed SAS test files
-(`.sas7bdat`), generated with `haven::write_sas()`, each containing
-1,000,000 rows and 92 columns:
+- Two unique hashed text IDs.
+- Six dates and six datetimes.
+- 54 numeric values, including age, measurements, counts and amounts.
+- 12 numeric groupings, including `age_group` (1-5), `region_code` (1-20),
+  and `risk_group` (0.5, 1, 1.5).
+- 12 text categories, including `sex` (Male/Female), `visit_type`, and `site`.
 
-- **Numeric:** 92 numeric columns, including missing values.
-- **Numeric and text:** 80 numeric columns and 12 repeated UTF-8 text columns.
+Numeric and temporal columns each contain 1% missing values.
+Tables show **median elapsed seconds (Min - Max)** over five runs per case.
+Each run uses a fresh R process and one untimed warm-up.
+Startup, warm-up, data generation, validation
+and output deletion are excluded.
 
-Tables show **median elapsed seconds (Min - Max)** over five runs per
-case. Each run used a fresh R process and one untimed warm-up; case order
-was randomised within each repetition. Process startup, warm-up, input
-generation, checks, and output deletion are excluded.
+### SAS to Parquet
 
-### SAS to Parquet: 0.0.9 versus 0.1.0
-
-| Data | `chunk_bytes` | v0.0.9 (s) | v0.1.0 (s) |
+| Version | Dictionary encoding | Elapsed (s) | Output (MiB) |
 | --- | --- | ---: | ---: |
-| Numeric | `NULL` | 9.06 (8.74-14.93) | 8.52 (8.22-8.78) |
-| Numeric | `"8 MiB"` | 12.83 (12.61-23.77) | 10.29 (9.86-14.75) |
-| Numeric | `"16 MiB"` | 9.11 (8.19-14.16) | 7.02 (6.72-7.22) |
-| Numeric | `"64 MiB"` | 10.31 (9.46-15.93) | 9.40 (9.08-22.28) |
-| Numeric and text | `NULL` | 8.37 (7.70-9.32) | 7.98 (7.28-8.25) |
-| Numeric and text | `"8 MiB"` | 15.13 (13.68-18.98) | 6.40 (6.04-7.78) |
-| Numeric and text | `"16 MiB"` | 9.49 (9.02-16.03) | 5.61 (5.14-7.28) |
-| Numeric and text | `"64 MiB"` | 9.53 (8.82-22.71) | 8.34 (7.54-11.66) |
+| 0.0.9 | All columns (default) | 3.89 (3.71-4.37) | 204.8 |
+| 0.1.0 | All columns | 3.89 (3.25-3.96) | 204.8 |
+| 0.1.0 | Selected columns disabled | 2.81 (2.67-4.18) | 263.5 |
+| 0.1.0 | All numeric disabled | 3.13 (2.78-3.67) | 279.1 |
+| 0.1.0 | All disabled | 3.51 (2.96-4.03) | 306.7 |
 
-### SAS to R: 0.0.9 versus 0.1.0
+For 0.1.0, **All columns** uses `use_dictionary = TRUE`; **All disabled** uses
+`use_dictionary = FALSE`. The other two cases use `use_dictionary = TRUE`
+with these settings.
 
-| Data | `chunk_bytes` | v0.0.9 (s) | v0.1.0 (s) |
-| --- | --- | ---: | ---: |
-| Numeric | `NULL` | 2.12 (1.82-2.40) | 1.85 (1.68-1.92) |
-| Numeric | `"8 MiB"` | 1.69 (1.58-2.03) | 1.55 (1.44-1.77) |
-| Numeric | `"16 MiB"` | 1.80 (1.65-2.60) | 1.70 (1.63-2.48) |
-| Numeric | `"64 MiB"` | 2.11 (1.81-2.25) | 1.92 (1.83-2.81) |
-| Numeric and text | `NULL` | 3.18 (2.62-3.73) | 2.80 (2.64-3.37) |
-| Numeric and text | `"8 MiB"` | 2.40 (2.22-2.67) | 2.42 (2.24-2.53) |
-| Numeric and text | `"16 MiB"` | 2.33 (2.23-3.13) | 2.52 (2.25-2.62) |
-| Numeric and text | `"64 MiB"` | 2.66 (2.49-3.00) | 2.96 (2.42-3.16) |
+**Selected columns disabled**
+disables dictionaries for IDs, datetimes and numeric measurements:
 
-### SAS to R: 0.1.0 versus haven
+```r
+dictionary_encoding = list(
+  cols = c(
+    id = FALSE, encounter_id = FALSE,
+    "admitted_at:recorded_at" = FALSE,
+    "age:out_of_pocket" = FALSE
+  )
+)
+```
 
-| Reader | `chunk_bytes` | Numeric (s) | Numeric and text (s) |
-| --- | --- | ---: | ---: |
-| anotherSAS7bdat 0.1.0 | `NULL` | 2.20 (1.78-3.08) | 3.31 (2.44-3.68) |
-| anotherSAS7bdat 0.1.0 | `"8 MiB"` | 1.52 (1.45-1.67) | 2.21 (2.15-4.19) |
-| anotherSAS7bdat 0.1.0 | `"16 MiB"` | 1.70 (1.56-3.42) | 2.25 (2.11-2.60) |
-| anotherSAS7bdat 0.1.0 | `"64 MiB"` | 1.89 (1.78-2.55) | 2.42 (2.34-2.82) |
-| haven 2.6.0 | Whole file | 5.37 (5.25-7.06) | 7.61 (7.03-8.88) |
+**All numeric disabled** also disables dictionaries for numeric group codes:
 
-These results cover two synthetic datasets without SAS date or datetime
-formats. Compressed SAS input and other Parquet codecs were not compared.
-All five measurements are retained, including slower runs; performance
-depends on the data, hardware, and system load. See
-[`tools/benchmark-release.R`](tools/benchmark-release.R) for the benchmark
-script and settings.
+```r
+dictionary_encoding = list(
+  numeric = FALSE,
+  datetime = FALSE,
+  cols = c(id = FALSE, encounter_id = FALSE)
+)
+```
+
+### SAS to R
+
+| Reader | Elapsed (s) |
+| --- | ---: |
+| anotherSAS7bdat 0.1.0 | 3.98 (3.30-4.19) |
+| haven 2.6.0 | 13.14 (12.69-14.73) |
+
+Reproduce with [`tools/benchmark-release.R`](tools/benchmark-release.R).
+See the [run details](tools/benchmarks/2026-12-06/provenance.json).
 
 ## Development Note
 
@@ -281,11 +302,8 @@ were used to generate and iterate on the implementation.
 
 [^benchmark-system]: Benchmark system:
 
-    - Operating system: Windows 11.
-    - Processor: Intel Core i7-1370P.
-    - Memory: 32 GB RAM.
-    - R: 4.6.1.
-    - Compiler: GCC 14.2.0; readers installed from source.
-    - Readers: anotherSAS7bdat 0.0.9 (official CRAN release), anotherSAS7bdat
-      0.1.0 (release candidate), and haven 2.6.0 (latest CRAN release at the time).
-    - Other packages: Arrow 25.0.1 and data.table 1.18.6.1.
+    - Windows 11; Intel Core i7-1370P; 32 GB RAM.
+    - R 4.6.1; GCC 14.2.0.
+    - anotherSAS7bdat 0.0.9 (official CRAN source) and 0.1.0
+      (working source with `cols` dictionary controls), both installed from source.
+    - haven 2.6.0, Arrow 25.0.1, and data.table 1.18.6.1.
