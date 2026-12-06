@@ -2,6 +2,11 @@
 
 ## Added
 
+* Added `use_dictionary` and `dictionary_encoding` to `sas7bdat_to_parquet()`
+  for global, type-specific and column-specific Parquet dictionary encoding.
+  The default retains existing behaviour; column overrides take precedence
+  over type overrides and the global setting.
+
 * Added README guidance for choosing Parquet chunk settings from the latest
   recorded benchmark, and installation instructions for R-universe builds.
 

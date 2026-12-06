@@ -164,6 +164,32 @@ head(sas_data)
 unlink(output)
 ```
 
+### Dictionary encoding
+
+Parquet dictionary encoding is enabled by default. Set `use_dictionary = FALSE`
+to disable it by default, or use `dictionary_encoding` to override settings by
+type and individual output column:
+
+```r
+sas7bdat_to_parquet(
+  path, output,
+  use_dictionary = TRUE,
+  dictionary_encoding = list(
+    numeric = FALSE,
+    character = TRUE,
+    date = TRUE,
+    datetime = FALSE,
+    time = FALSE,
+    columns = c(id = TRUE, text = FALSE)
+  )
+)
+```
+
+Individual column settings override type settings, which override
+`use_dictionary`. With `dates = FALSE`, SAS temporal values are numeric;
+generated missing-tag columns are character. These lossless encoding settings
+may affect conversion time and file size.
+
 ## Benchmarks
 
 These benchmarks primarily compare anotherSAS7bdat 0.0.9 and 0.1.0 using

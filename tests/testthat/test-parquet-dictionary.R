@@ -1,0 +1,157 @@
+test_that("dictionary settings are validated independently of Arrow", {
+  validate <- anotherSAS7bdat:::validate_parquet_dictionary
+  expect_null(validate(TRUE, NULL))
+  expect_null(validate(FALSE, list()))
+  expect_null(validate(FALSE, list(numeric = TRUE, columns = c(code = TRUE))))
+  for (value in list(NA, NULL, 1, "TRUE", logical(), c(TRUE, FALSE),
+                     matrix(TRUE, 1, 1))) {
+    expect_error(validate(value, NULL), "use_dictionary", fixed = TRUE)
+  }
+  for (value in list(TRUE, c(numeric = TRUE), list(TRUE),
+                     list(numeric = TRUE, numeric = FALSE),
+                     setNames(list(TRUE), NA_character_),
+                     data.frame(numeric = TRUE))) {
+    expect_error(validate(TRUE, value), "uniquely named list", fixed = TRUE)
+  }
+  expect_error(validate(TRUE, list(integer = TRUE)), "Unknown", fixed = TRUE)
+  for (value in list(NA, NULL, 1, c(TRUE, FALSE), logical())) {
+    expect_error(validate(TRUE, list(numeric = value)),
+                 "dictionary_encoding$numeric", fixed = TRUE)
+  }
+  for (value in list(TRUE, c(code = NA), c(code = TRUE, code = FALSE),
+                     setNames(TRUE, ""), setNames(TRUE, NA_character_),
+                     c(code = 1), list(code = TRUE), NULL)) {
+    expect_error(validate(TRUE, list(columns = value)),
+                 "dictionary_encoding$columns", fixed = TRUE)
+  }
+})
+
+test_that("dictionary precedence follows output order, types and generated tags", {
+  resolve <- anotherSAS7bdat:::parquet_dictionary_settings
+  source <- data.frame(
+    name = c("SEX", "text", "day", "instant", "clock", "SEX__sas_missing"),
+    type = c("double", "character", "double", "double", "double", "character"),
+    format = c("", "DATE9.", "DATE9.", "DATETIME26.6", "TIME12.3", ""),
+    stringsAsFactors = FALSE
+  )
+  fields <- c("clock", "instant", "SEX", "day", "text",
+              "SEX__sas_missing", "SEX__sas_missing.1")
+  config <- list(
+    numeric = FALSE, character = TRUE, date = TRUE,
+    datetime = FALSE, time = TRUE,
+    columns = c(SEX = TRUE, text = FALSE, SEX__sas_missing.1 = FALSE)
+  )
+  expect_identical(resolve(fields, source, TRUE, FALSE, config),
+                   c(TRUE, FALSE, TRUE, TRUE, FALSE, TRUE, FALSE))
+  expect_identical(resolve(fields, source, FALSE, FALSE, config),
+                   c(FALSE, FALSE, TRUE, FALSE, FALSE, TRUE, FALSE))
+  expect_identical(resolve(fields, source, TRUE, TRUE, list(numeric = FALSE)),
+                   c(TRUE, TRUE, FALSE, TRUE, TRUE, TRUE, TRUE))
+  expect_identical(resolve(fields, source, TRUE, TRUE, NULL), TRUE)
+  expect_identical(resolve(fields, source, TRUE, FALSE, list()), FALSE)
+  expect_identical(resolve("SEX", source, TRUE, FALSE,
+                           list(columns = c(SEX = TRUE))), TRUE)
+  expect_identical(resolve(character(), source[FALSE, ], TRUE, FALSE,
+                           list(numeric = TRUE)), FALSE)
+  expect_error(resolve(fields, source, TRUE, TRUE,
+                       list(columns = c(sex = TRUE))), "Unknown", fixed = TRUE)
+})
+
+test_that("dictionary settings control actual Parquet output without changing values", {
+  skip_if_not_installed("arrow", "18.1.0")
+  skip_if_not(arrow::arrow_with_parquet(), "Arrow was built without Parquet support")
+  skip_if_not_installed("haven", "2.5.5")
+  input <- data.frame(
+    code = rep(c(1, 2), 2048L),
+    text = rep(c(strrep("a", 40), strrep("b", 40)), 2048L)
+  )
+  path <- tempfile(fileext = ".sas7bdat")
+  directory <- tempfile()
+  dir.create(directory)
+  on.exit(unlink(c(path, directory), recursive = TRUE))
+  suppressWarnings(haven::write_sas(input, path))
+
+  # Uncompressed output makes the large size differences from dictionary
+  # encoding observable without relying on codec-dependent size comparisons.
+  # The longer text column saves more bytes than the numeric column.
+  cases <- list(
+    default = list(),
+    plain = list(use_dictionary = FALSE),
+    text_only = list(use_dictionary = FALSE,
+                     dictionary_encoding = list(character = TRUE)),
+    code_only = list(use_dictionary = TRUE,
+                     dictionary_encoding = list(numeric = FALSE, character = FALSE,
+                                                columns = c(code = TRUE)))
+  )
+  sizes <- setNames(numeric(length(cases)), names(cases))
+  for (name in names(cases)) {
+    output <- file.path(directory, paste0(name, ".parquet"))
+    result <- do.call(sas7bdat_to_parquet, c(
+      list(path = path, output = output, chunk_rows = 4096L,
+           compression = "uncompressed", progress = FALSE),
+      cases[[name]]
+    ))
+    expect_true(result$completed)
+    expect_equal(result$rows, 4096)
+    expect_equal(result$chunks, 1)
+    actual <- arrow::read_parquet(output)
+    expect_identical(plain_values(actual), plain_values(input))
+    if (name == "default") reference <- actual
+    else expect_identical(actual, reference)
+    sizes[[name]] <- file.size(output)
+  }
+  expect_lt(sizes[["default"]], sizes[["text_only"]])
+  expect_lt(sizes[["text_only"]], sizes[["code_only"]])
+  expect_lt(sizes[["code_only"]], sizes[["plain"]])
+})
+
+test_that("dictionary overrides preserve reordered columns, temporal values and tags", {
+  skip_if_not_installed("arrow", "18.1.0")
+  skip_if_not(arrow::arrow_with_parquet(), "Arrow was built without Parquet support")
+  directory <- tempfile()
+  dir.create(directory)
+  on.exit(unlink(directory, recursive = TRUE))
+  path <- example_path("rle")
+  columns <- c("recorded_at", "text", "id", "visit_time", "visit_date")
+  for (dates in c(TRUE, FALSE)) {
+    baseline <- tempfile(tmpdir = directory, fileext = ".parquet")
+    output <- tempfile(tmpdir = directory, fileext = ".parquet")
+    args <- list(path = path, columns = columns, dates = dates,
+                 missing_tags = TRUE, chunk_rows = 17L, progress = FALSE)
+    expected <- do.call(sas7bdat_to_parquet, c(args, list(output = baseline)))
+    result <- do.call(sas7bdat_to_parquet, c(args, list(
+      output = output, use_dictionary = FALSE,
+      dictionary_encoding = list(
+        numeric = TRUE, date = TRUE, datetime = FALSE, time = TRUE,
+        character = TRUE, columns = c(id = FALSE, id__sas_missing = FALSE)
+      )
+    )))
+    expect_identical(result$missing_tag_columns, expected$missing_tag_columns)
+    expect_equal(result$chunks, expected$chunks)
+    expect_identical(arrow::read_parquet(output), arrow::read_parquet(baseline))
+  }
+})
+
+test_that("invalid dictionary overrides do not publish incomplete files", {
+  skip_if_not_installed("arrow", "18.1.0")
+  skip_if_not(arrow::arrow_with_parquet(), "Arrow was built without Parquet support")
+  directory <- tempfile()
+  dir.create(directory)
+  on.exit(unlink(directory, recursive = TRUE))
+  output <- file.path(directory, "out.parquet")
+  expect_error(sas7bdat_to_parquet(example_path("rle"), output, columns = "id",
+                   dictionary_encoding = list(columns = c(text = TRUE))),
+               "Unknown `dictionary_encoding$columns` names: text.", fixed = TRUE)
+  expect_length(list.files(directory, all.files = TRUE, no.. = TRUE), 0)
+  local_mocked_bindings(
+    native_open = function(...) stop("reader opened for invalid dictionary settings"),
+    .package = "anotherSAS7bdat"
+  )
+  expect_error(sas7bdat_to_parquet(example_path("rle"), output,
+                                  use_dictionary = NA),
+               "use_dictionary", fixed = TRUE)
+  expect_error(sas7bdat_to_parquet(example_path("rle"), output,
+                                  dictionary_encoding = list(numeric = 1)),
+               "dictionary_encoding$numeric", fixed = TRUE)
+  expect_length(list.files(directory, all.files = TRUE, no.. = TRUE), 0)
+})

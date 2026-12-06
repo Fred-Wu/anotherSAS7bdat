@@ -14,7 +14,9 @@ sas7bdat_to_parquet(
   dates = TRUE,
   compression = "snappy",
   missing_tags = FALSE,
-  progress = interactive()
+  progress = interactive(),
+  use_dictionary = TRUE,
+  dictionary_encoding = NULL
 )
 }
 \arguments{
@@ -61,6 +63,22 @@ bar, or \code{FALSE} to hide it. The default, \code{interactive()}, shows the ba
 in interactive R sessions and hides it when running via \code{Rscript}.
 Progress uses the SAS row count and updates after each batch is written.
 It reaches 100\% only after the completed output file is published.}
+
+\item{use_dictionary}{A logical value controlling the default Parquet
+dictionary encoding for all columns. The default, \code{TRUE}, preserves the
+existing behaviour. Set to \code{FALSE} to disable it by default.}
+
+\item{dictionary_encoding}{Optional named list of dictionary encoding
+overrides, or \code{NULL} (default). Supported type names are \code{numeric}
+(including integer-valued SAS numbers), \code{character}, \code{date}, \code{datetime},
+and \code{time}, each with a single logical value. The optional \code{columns}
+entry is a named logical vector of individual output column settings.
+Column overrides take precedence over type overrides, which take
+precedence over \code{use_dictionary}. Column names must match the selected
+output schema, including generated missing-tag columns. With
+\code{dates = FALSE}, SAS dates, datetimes and times are treated as numeric.
+Generated missing-tag columns are treated as character. Dictionary
+encoding is lossless; settings may affect conversion time and file size.}
 }
 \value{
 An invisible list containing \code{path}, \code{rows}, \code{chunks}, \code{completed},

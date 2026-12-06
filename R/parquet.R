@@ -26,6 +26,20 @@
 #'   in interactive R sessions and hides it when running via `Rscript`.
 #'   Progress uses the SAS row count and updates after each batch is written.
 #'   It reaches 100% only after the completed output file is published.
+#' @param use_dictionary A logical value controlling the default Parquet
+#'   dictionary encoding for all columns. The default, `TRUE`, preserves the
+#'   existing behaviour. Set to `FALSE` to disable it by default.
+#' @param dictionary_encoding Optional named list of dictionary encoding
+#'   overrides, or `NULL` (default). Supported type names are `numeric`
+#'   (including integer-valued SAS numbers), `character`, `date`, `datetime`,
+#'   and `time`, each with a single logical value. The optional `columns`
+#'   entry is a named logical vector of individual output column settings.
+#'   Column overrides take precedence over type overrides, which take
+#'   precedence over `use_dictionary`. Column names must match the selected
+#'   output schema, including generated missing-tag columns. With
+#'   `dates = FALSE`, SAS dates, datetimes and times are treated as numeric.
+#'   Generated missing-tag columns are treated as character. Dictionary
+#'   encoding is lossless; settings may affect conversion time and file size.
 #' @return An invisible list containing `path`, `rows`, `chunks`, `completed`,
 #'   and `missing_tag_columns`, a named mapping from numeric source columns to
 #'   their tag columns (empty when `missing_tags = FALSE`).
@@ -82,7 +96,8 @@ sas7bdat_to_parquet <- function(path, output, chunk_rows = 100000L,
                                chunk_bytes = NULL, columns = NULL,
                                encoding = NULL, dates = TRUE,
                                compression = "snappy", missing_tags = FALSE,
-                               progress = interactive()) {
+                               progress = interactive(), use_dictionary = TRUE,
+                               dictionary_encoding = NULL) {
   if (!requireNamespace("arrow", quietly = TRUE)) {
     stop("Install the optional arrow package (>= 18.1.0) to convert to Parquet.",
          call. = FALSE)
@@ -104,6 +119,7 @@ sas7bdat_to_parquet <- function(path, output, chunk_rows = 100000L,
   if (!is.logical(progress) || length(progress) != 1L || is.na(progress)) {
     stop("`progress` must be TRUE or FALSE.", call. = FALSE)
   }
+  validate_parquet_dictionary(use_dictionary, dictionary_encoding)
   directory <- normalizePath(dirname(output), winslash = "/", mustWork = TRUE)
   output <- file.path(directory, basename(output))
   if (file.exists(output)) stop("`output` already exists.", call. = FALSE)
@@ -133,8 +149,12 @@ sas7bdat_to_parquet <- function(path, output, chunk_rows = 100000L,
   }
   schema <- arrow::Schema$import_from_c(native_arrow_schema(reader$ptr, dates, tags))
   schema <- parquet_r_metadata(schema, dates, info$columns)
+  dictionary_settings <- parquet_dictionary_settings(
+    schema$names, info$columns, dates, use_dictionary, dictionary_encoding
+  )
   properties <- arrow::ParquetWriterProperties$create(
-    schema$names, version = "2.6", compression = compression
+    schema$names, version = "2.6", compression = compression,
+    use_dictionary = dictionary_settings
   )
   sink <- arrow::FileOutputStream$create(temporary)
   writer <- arrow::ParquetFileWriter$create(schema, sink, properties = properties)
@@ -174,6 +194,80 @@ sas7bdat_to_parquet <- function(path, output, chunk_rows = 100000L,
   names(mapping) <- fields[nzchar(tags)]
   invisible(list(path = output, rows = rows, chunks = chunks, completed = TRUE,
                  missing_tag_columns = mapping))
+}
+
+# Validate settings that do not depend on the output schema before opening SAS.
+validate_parquet_dictionary <- function(use_dictionary, dictionary_encoding) {
+  is_flag <- function(x) {
+    is.vector(x, mode = "logical") && length(x) == 1L && !is.na(x)
+  }
+  valid_names <- function(x) {
+    !length(x) || (!is.null(names(x)) && !anyNA(names(x)) &&
+      all(nzchar(names(x))) && !anyDuplicated(names(x)))
+  }
+  if (!is_flag(use_dictionary)) {
+    stop("`use_dictionary` must be TRUE or FALSE.", call. = FALSE)
+  }
+  if (is.null(dictionary_encoding)) return(invisible(NULL))
+  if (!is.vector(dictionary_encoding, mode = "list") ||
+      !valid_names(dictionary_encoding)) {
+    stop("`dictionary_encoding` must be NULL or a uniquely named list.", call. = FALSE)
+  }
+  types <- c("numeric", "character", "date", "datetime", "time")
+  unknown <- setdiff(names(dictionary_encoding), c(types, "columns"))
+  if (length(unknown)) {
+    stop(sprintf("Unknown `dictionary_encoding` settings: %s.",
+                 paste(unknown, collapse = ", ")), call. = FALSE)
+  }
+  for (type in intersect(names(dictionary_encoding), types)) {
+    if (!is_flag(dictionary_encoding[[type]])) {
+      stop(sprintf("`dictionary_encoding$%s` must be TRUE or FALSE.", type),
+           call. = FALSE)
+    }
+  }
+  if ("columns" %in% names(dictionary_encoding)) {
+    columns <- dictionary_encoding[["columns"]]
+    if (!is.vector(columns, mode = "logical") || anyNA(columns) ||
+        !valid_names(columns)) {
+      stop(paste0("`dictionary_encoding$columns` must be a uniquely named ",
+                  "logical vector without missing values."), call. = FALSE)
+    }
+  }
+  invisible(NULL)
+}
+
+# Resolve once in output-schema order. Arrow treats a one-element vector as
+# a global setting and disables unspecified columns for multi-element vectors.
+# Supply a complete positional vector for overrides, not a partial named vector.
+parquet_dictionary_settings <- function(field_names, source_columns, dates,
+                                        use_dictionary, dictionary_encoding) {
+  if (!length(dictionary_encoding)) return(unname(use_dictionary))
+  columns <- dictionary_encoding[["columns"]]
+  unknown <- setdiff(names(columns), field_names)
+  if (length(unknown)) {
+    stop(sprintf("Unknown `dictionary_encoding$columns` names: %s.",
+                 paste(unknown, collapse = ", ")), call. = FALSE)
+  }
+  if (!length(field_names)) return(unname(use_dictionary))
+
+  types <- rep("character", nrow(source_columns))
+  numeric <- which(source_columns$type == "double")
+  types[numeric] <- "numeric"
+  if (dates) {
+    types[numeric] <- vapply(source_columns$format[numeric], sas_date_kind, character(1))
+  }
+  types <- types[match(field_names, source_columns$name)]
+  # The generated missing-tag fields are strings and have no source column.
+  types[is.na(types)] <- "character"
+
+  settings <- rep(unname(use_dictionary), length(field_names))
+  for (type in setdiff(names(dictionary_encoding), "columns")) {
+    settings[types == type] <- unname(dictionary_encoding[[type]])
+  }
+  if (length(columns)) {
+    settings[match(names(columns), field_names)] <- unname(columns)
+  }
+  settings
 }
 
 # Collect after 256 MiB of cumulative export capacity, then start a new interval.
