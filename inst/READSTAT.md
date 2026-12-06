@@ -26,6 +26,11 @@ Opening requires at least one declared page and a readable type for the final
 page. A final metadata page must be complete. A final DATA or COMP page may
 be short if its body is unused. Reading observations requires a complete page.
 
+Local modification: readstat_convert.c bypasses iconv for empty input after
+the existing padding trim and destination-size check, returning the same empty
+string. Non-empty input, including spaces in no-trim conversions, continues
+through the original conversion logic.
+
 The C++ adapter calls native libiconv entry points on its worker thread, never
 the R API wrappers Riconv_open/Riconv/Riconv_close. On Windows the raw libiconv
 symbols are supplied by R's Riconv.dll, matching the iconv.h shipped with R.

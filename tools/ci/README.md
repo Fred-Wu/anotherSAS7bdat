@@ -3,9 +3,11 @@
 `R-CMD-check.yaml` runs on pull requests and manual dispatches.
 All jobs fail on `R CMD check` warnings or errors and retain their check logs.
 
-Release and oldrel jobs also check ReadStat text allocation and cleanup.
-Run `Rscript tools/test-readstat-text-allocation.R` from the repository root
-with GCC on `PATH`, or set `CC` to Clang.
+Release and oldrel jobs also check ReadStat text allocation, cleanup, and
+empty-string conversion (including whether iconv is called).
+Run `Rscript tools/test-readstat-text-allocation.R` and
+`Rscript tools/test-readstat-empty-string.R` from the repository root with GCC
+on `PATH`, or set `CC` to Clang.
 
 | Platform | R | Compiler/runtime | Arrow |
 | --- | --- | --- | --- |

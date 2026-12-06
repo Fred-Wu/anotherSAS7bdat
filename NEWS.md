@@ -1,3 +1,11 @@
+# Unreleased
+
+## Changed
+
+* Locally modified ReadStat to skip character encoding conversion for empty
+  strings after trimming padding, preserving empty-string values in both
+  SAS-to-R and SAS-to-Parquet reads.
+
 # anotherSAS7bdat 0.1.0
 
 ## Added

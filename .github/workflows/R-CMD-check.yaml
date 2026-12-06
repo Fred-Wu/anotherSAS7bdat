@@ -34,6 +34,8 @@ jobs:
           use-public-rspm: ${{ runner.os == 'Linux' }}
       - name: Check ReadStat allocation limits and cleanup
         run: Rscript tools/test-readstat-text-allocation.R
+      - name: Check ReadStat empty-string conversion
+        run: Rscript tools/test-readstat-empty-string.R
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           extra-packages: any::rcmdcheck

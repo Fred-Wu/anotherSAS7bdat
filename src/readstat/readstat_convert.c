@@ -13,6 +13,9 @@ static readstat_error_t readstat_convert_impl(char *dst, size_t dst_len, const c
     }
     if (dst_len == 0) {
         return READSTAT_ERROR_CONVERT_LONG_STRING;
+    } else if (src_len == 0) {
+        /* All input was padding (or already empty); there is nothing to convert. */
+        dst[0] = '\0';
     } else if (converter) {
         size_t dst_left = dst_len - 1;
         char *dst_end = dst;
