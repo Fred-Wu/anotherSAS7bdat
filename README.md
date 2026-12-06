@@ -164,16 +164,12 @@ head(sas_data)
 unlink(output)
 ```
 
-### Recommended settings
-
-Based on the [benchmarks](#benchmarks), we recommend:
-
-- **Reading into R:** `chunk_rows = 100000L`, `chunk_bytes = "8 MiB"`, and
-  `data.table::rbindlist()` to combine chunks.
-- **Converting to Parquet:** `chunk_rows = 100000L`, `chunk_bytes = "16 MiB"`,
-  and `compression = "snappy"`.
-
 ## Benchmarks
+
+These benchmarks primarily compare anotherSAS7bdat 0.0.9 and 0.1.0 using
+synthetic data, rather than establish universally optimal chunk settings.
+For very large datasets, use a larger `chunk_rows` value and leave
+`chunk_bytes = NULL` if available memory permits.
 
 - **SAS to Parquet:** `chunk_rows = 100000L`, `chunk_bytes` = `NULL` / `"8 MiB"` /
   `"16 MiB"` / `"64 MiB"`, `dates = TRUE`, `compression = "snappy"`,
