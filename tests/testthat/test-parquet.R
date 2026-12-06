@@ -101,7 +101,10 @@ test_that("special missing tags and temporal edge cases are preserved explicitly
   numeric_output <- tempfile(fileext = ".parquet")
   on.exit(unlink(c(path, output, default_output, numeric_output)))
   suppressWarnings(haven::write_sas(input, path))
-  result <- sas7bdat_to_parquet(path, output, chunk_rows = 3L, missing_tags = TRUE)
+  result <- sas7bdat_to_parquet(
+    path, output, chunk_rows = 3L, missing_tags = TRUE,
+    dictionary_encoding = list(columns = c(number__sas_missing.1 = FALSE))
+  )
   data <- arrow::read_parquet(output)
   raw <- collect_chunks(path, dates = FALSE)$data
   expect_equal(data$time, raw$time, ignore_attr = TRUE)
@@ -112,6 +115,11 @@ test_that("special missing tags and temporal edge cases are preserved explicitly
   expect_identical(data$text, raw$text)
   expect_identical(data$number__sas_missing, rep("existing", length(values)))
   expect_identical(unname(result$missing_tag_columns["number"]), "number__sas_missing.1")
+  # The generated collision suffix is independently addressable; the existing
+  # source column and the other generated tag column keep their default encoding.
+  flags <- c(time = TRUE, number = TRUE, number__sas_missing = TRUE, text = TRUE,
+             time__sas_missing = TRUE, number__sas_missing.1 = FALSE)
+  expect_identical(parquet_dictionary_flags(output), rep(list(flags), result$chunks))
   for (name in c("time", "number")) {
     expect_identical(data[[result$missing_tag_columns[[name]]]], haven::na_tag(raw[[name]]))
   }
@@ -156,9 +164,10 @@ test_that("schema-only files and native exports survive cleanup", {
   skip_if_not_installed("arrow", "18.1.0")
   skip_if_not(arrow::arrow_with_parquet(), "Arrow was built without Parquet support")
   skip_if_not_installed("haven", "2.5.5")
-  path <- tempfile(fileext = ".sas7bdat")
-  output <- tempfile(fileext = ".parquet")
-  on.exit(unlink(c(path, output)))
+  directory <- tempfile()
+  dir.create(directory)
+  path <- file.path(directory, "empty.sas7bdat")
+  on.exit(unlink(directory, recursive = TRUE))
   empty <- data.frame(id = numeric(), text = character(), day = numeric(),
                       time = numeric(), instant = numeric())
   attr(empty$day, "format.sas") <- "DATE9."
@@ -166,17 +175,28 @@ test_that("schema-only files and native exports survive cleanup", {
   attr(empty$time, "label") <- "Visit time"
   attr(empty$instant, "format.sas") <- "DATETIME26.6"
   suppressWarnings(haven::write_sas(empty, path))
-  result <- sas7bdat_to_parquet(path, output)
-  expect_equal(result$rows, 0)
-  expect_equal(result$chunks, 0)
-  expect_equal(arrow::ParquetFileReader$create(output)$num_row_groups, 1)
-  restored <- arrow::read_parquet(output)
-  expect_identical(names(restored), names(empty))
-  expect_equal(nrow(restored), 0L)
-  expect_s3_class(restored$day, "Date")
-  expect_s3_class(restored$time, "hms")
-  expect_identical(attr(restored$time, "label"), "Visit time")
-  expect_s3_class(restored$instant, "POSIXct")
+  cases <- list(
+    list(),
+    list(dictionary_encoding = list(numeric = FALSE, character = FALSE)),
+    list(use_dictionary = FALSE,
+         dictionary_encoding = list(columns = c("id:instant" = TRUE))),
+    list(dictionary_encoding = list(columns = c(id = FALSE, text = TRUE)))
+  )
+  for (settings in cases) {
+    output <- tempfile(tmpdir = directory, fileext = ".parquet")
+    result <- do.call(sas7bdat_to_parquet, c(list(path = path, output = output), settings))
+    expect_true(result$completed)
+    expect_equal(result$rows, 0)
+    expect_equal(result$chunks, 0)
+    expect_equal(arrow::ParquetFileReader$create(output)$num_row_groups, 1)
+    restored <- arrow::read_parquet(output)
+    expect_identical(names(restored), names(empty))
+    expect_equal(nrow(restored), 0L)
+    expect_s3_class(restored$day, "Date")
+    expect_s3_class(restored$time, "hms")
+    expect_identical(attr(restored$time, "label"), "Visit time")
+    expect_s3_class(restored$instant, "POSIXct")
+  }
 
   reader <- sas7bdat_open(example_path("uncompressed"))
   on.exit(sas7bdat_close(reader), add = TRUE)

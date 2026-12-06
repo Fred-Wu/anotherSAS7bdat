@@ -164,6 +164,44 @@ head(sas_data)
 unlink(output)
 ```
 
+### Dictionary encoding
+
+Parquet dictionary encoding is enabled by default. Set `use_dictionary = FALSE`
+to disable it by default, or use `dictionary_encoding` to override settings by
+type and individual output column:
+
+```r
+sas7bdat_to_parquet(
+  path, output,
+  use_dictionary = TRUE,
+  dictionary_encoding = list(
+    numeric = FALSE,
+    character = TRUE,
+    date = TRUE,
+    datetime = FALSE,
+    time = FALSE,
+    columns = c(id = TRUE, text = FALSE)
+  )
+)
+```
+
+The named logical vector also accepts quoted 1-based column positions
+and inclusive ranges. For example, `c("1:3" = TRUE, "4" = FALSE, "7:9" = TRUE)`
+selects positional ranges, and `c("ID:NAME" = FALSE, "AGE" = TRUE)`
+selects a named range and a single column (provided the selections do not
+conflict). Positions and ranges follow the original SAS column order when
+`columns = NULL`, or the order specified by `columns` when selecting a subset.
+Generated missing-tag columns do not count towards positions or ranges, but
+can be addressed by their exact names. Exact names take precedence over
+selector syntax, and overlapping selections with different settings are rejected.
+
+Individual column settings override type settings, which override
+`use_dictionary`. With `dates = FALSE`, SAS temporal values are numeric;
+generated missing-tag columns are character. These lossless encoding settings
+may affect conversion time and file size.
+Enabling dictionary encoding does not guarantee its use for every data page:
+Arrow may fall back to plain encoding if a dictionary grows too large.
+
 ## Benchmarks
 
 These benchmarks primarily compare anotherSAS7bdat 0.0.9 and 0.1.0 using
