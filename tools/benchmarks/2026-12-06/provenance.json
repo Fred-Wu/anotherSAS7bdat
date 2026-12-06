@@ -172,6 +172,8 @@
     }
   },
   "timing": {
+    "samples_file": "compare-samples.csv",
+    "summary_file": "summary.csv",
     "repetitions": 5,
     "process": "Fresh R process for each sample",
     "warmup": "One full untimed run per sample",
@@ -180,6 +182,13 @@
     "excludes": "Process startup, warm-up, explicit pre-run GC, generation, validation, deletion"
   },
   "validation": {
+    "samples_file": "validate-samples.csv",
+    "encoding_results": {
+      "selected_off": ["encoding-verification.csv", "encoding-verification.log"],
+      "numeric_off": ["encoding-verification.log"],
+      "none": ["encoding-verification.log"]
+    },
+    "encoding_method": "Separate checks using parquet_dictionary_flags() from tests/testthat/helper-parquet.R. The benchmark validate action checks dimensions, values and types.",
     "all_seven_cases": "All values and date/datetime classes match the generated input",
     "parquet_selected_off": "The two IDs, six datetimes and 54 numeric measurement columns have dictionaries disabled; the 30 date and categorical columns use dictionaries in all ten row groups",
     "parquet_numeric_off": "The 66 numeric columns, two IDs and six datetimes have dictionaries disabled; only six dates and 12 text categories use dictionaries in all ten row groups",
