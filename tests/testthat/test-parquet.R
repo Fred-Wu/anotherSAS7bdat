@@ -103,7 +103,7 @@ test_that("special missing tags and temporal edge cases are preserved explicitly
   suppressWarnings(haven::write_sas(input, path))
   result <- sas7bdat_to_parquet(
     path, output, chunk_rows = 3L, missing_tags = TRUE,
-    dictionary_encoding = list(columns = c(number__sas_missing.1 = FALSE))
+    dictionary_encoding = list(cols = c(number__sas_missing.1 = FALSE))
   )
   data <- arrow::read_parquet(output)
   raw <- collect_chunks(path, dates = FALSE)$data
@@ -179,8 +179,8 @@ test_that("schema-only files and native exports survive cleanup", {
     list(),
     list(dictionary_encoding = list(numeric = FALSE, character = FALSE)),
     list(use_dictionary = FALSE,
-         dictionary_encoding = list(columns = c("id:instant" = TRUE))),
-    list(dictionary_encoding = list(columns = c(id = FALSE, text = TRUE)))
+         dictionary_encoding = list(cols = c("id:instant" = TRUE))),
+    list(dictionary_encoding = list(cols = c(id = FALSE, text = TRUE)))
   )
   for (settings in cases) {
     output <- tempfile(tmpdir = directory, fileext = ".parquet")

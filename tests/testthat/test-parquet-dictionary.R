@@ -2,7 +2,9 @@ test_that("dictionary settings are validated independently of Arrow", {
   validate <- anotherSAS7bdat:::validate_parquet_dictionary
   expect_null(validate(TRUE, NULL))
   expect_null(validate(FALSE, list()))
-  expect_null(validate(FALSE, list(numeric = TRUE, columns = c(code = TRUE))))
+  expect_null(validate(FALSE, list(numeric = TRUE, cols = c(code = TRUE))))
+  expect_error(validate(FALSE, list(columns = c(code = TRUE))),
+               "Unknown `dictionary_encoding` settings: columns.", fixed = TRUE)
   for (value in list(NA, NULL, 1, "TRUE", logical(), c(TRUE, FALSE),
                      matrix(TRUE, 1, 1))) {
     expect_error(validate(value, NULL), "use_dictionary", fixed = TRUE)
@@ -21,8 +23,8 @@ test_that("dictionary settings are validated independently of Arrow", {
   for (value in list(TRUE, c(code = NA), c(code = TRUE, code = FALSE),
                      setNames(TRUE, ""), setNames(TRUE, NA_character_),
                      c(code = 1), list(code = TRUE), NULL)) {
-    expect_error(validate(TRUE, list(columns = value)),
-                 "dictionary_encoding$columns", fixed = TRUE)
+    expect_error(validate(TRUE, list(cols = value)),
+                 "dictionary_encoding$cols", fixed = TRUE)
   }
 })
 
@@ -39,7 +41,7 @@ test_that("dictionary precedence follows output order, types and generated tags"
   config <- list(
     numeric = FALSE, character = TRUE, date = TRUE,
     datetime = FALSE, time = TRUE,
-    columns = c(SEX = TRUE, text = FALSE, SEX__sas_missing.1 = FALSE)
+    cols = c(SEX = TRUE, text = FALSE, SEX__sas_missing.1 = FALSE)
   )
   expect_identical(resolve(fields, source, TRUE, FALSE, config),
                    c(TRUE, FALSE, TRUE, TRUE, FALSE, TRUE, FALSE))
@@ -50,11 +52,11 @@ test_that("dictionary precedence follows output order, types and generated tags"
   expect_identical(resolve(fields, source, TRUE, TRUE, NULL), TRUE)
   expect_identical(resolve(fields, source, TRUE, FALSE, list()), FALSE)
   expect_identical(resolve("SEX", source, TRUE, FALSE,
-                           list(columns = c(SEX = TRUE))), TRUE)
+                           list(cols = c(SEX = TRUE))), TRUE)
   expect_identical(resolve(character(), source[FALSE, ], TRUE, FALSE,
                            list(numeric = TRUE)), FALSE)
   expect_error(resolve(fields, source, TRUE, TRUE,
-                       list(columns = c(sex = TRUE))), "Unknown", fixed = TRUE)
+                       list(cols = c(sex = TRUE))), "Unknown", fixed = TRUE)
 })
 
 test_that("dictionary selectors use the SAS input order", {
@@ -124,14 +126,14 @@ test_that("dictionary settings control actual Parquet output without changing va
                      dictionary_encoding = list(character = TRUE)),
     code_only = list(use_dictionary = TRUE,
                      dictionary_encoding = list(numeric = FALSE, character = FALSE,
-                                                columns = c("1:1" = TRUE)))
+                                                cols = c("1:1" = TRUE)))
   )
   cases$text_range <- list(use_dictionary = FALSE,
-                          dictionary_encoding = list(columns = c("text:text" = TRUE)))
+                          dictionary_encoding = list(cols = c("text:text" = TRUE)))
   cases$code_range <- list(use_dictionary = FALSE,
-                          dictionary_encoding = list(columns = c("code:code" = TRUE)))
+                          dictionary_encoding = list(cols = c("code:code" = TRUE)))
   cases$both_range <- list(use_dictionary = FALSE,
-                          dictionary_encoding = list(columns = c("code:text" = TRUE)))
+                          dictionary_encoding = list(cols = c("code:text" = TRUE)))
   enabled_columns <- list(
     default = c("code", "text"), plain = character(),
     text_only = "text", code_only = "code",
@@ -140,7 +142,7 @@ test_that("dictionary settings control actual Parquet output without changing va
   for (columns in list(c("code", "text"), c("text", "code"))) {
     # Positional selectors must follow the selection order, just like named
     # ranges. Metadata checks catch settings applied to the wrong column.
-    cases$code_only$dictionary_encoding$columns <-
+    cases$code_only$dictionary_encoding$cols <-
       setNames(TRUE, paste0(match("code", columns), ":", match("code", columns)))
     for (name in names(cases)) {
       output <- tempfile(tmpdir = directory, fileext = ".parquet")
@@ -168,7 +170,7 @@ test_that("dictionary settings control actual Parquet output without changing va
         path, output, columns = column, chunk_rows = 4096L,
         compression = "uncompressed", progress = FALSE,
         use_dictionary = !enabled,
-        dictionary_encoding = list(columns = setNames(enabled, column))
+        dictionary_encoding = list(cols = setNames(enabled, column))
       )
       expect_true(result$completed)
       expect_equal(result$rows, 4096)
@@ -188,7 +190,7 @@ test_that("dictionary ranges use original SAS order with columns = NULL", {
   result <- sas7bdat_to_parquet(
     example_path("rle"), output, columns = NULL, missing_tags = TRUE,
     chunk_rows = 17L, progress = FALSE, use_dictionary = FALSE,
-    dictionary_encoding = list(columns = c("2:4" = TRUE, "6:7" = TRUE))
+    dictionary_encoding = list(cols = c("2:4" = TRUE, "6:7" = TRUE))
   )
   flags <- c(
     id = FALSE, group = TRUE, text = TRUE, amount = TRUE, visit_date = FALSE,
@@ -238,7 +240,7 @@ test_that("dictionary overrides encode reordered temporal and tag columns correc
       settings <- list(
         numeric = TRUE, date = FALSE, datetime = FALSE, time = FALSE,
         character = FALSE,
-        columns = c("3" = FALSE, "text:text" = TRUE, amount__sas_missing = TRUE)
+        cols = c("3" = FALSE, "text:text" = TRUE, amount__sas_missing = TRUE)
       )
       if (invert) settings <- lapply(settings, function(x) !x)
       output <- tempfile(tmpdir = directory, fileext = ".parquet")
@@ -264,15 +266,15 @@ test_that("invalid dictionary overrides do not publish incomplete files", {
   on.exit(unlink(directory, recursive = TRUE))
   output <- file.path(directory, "out.parquet")
   expect_error(sas7bdat_to_parquet(example_path("rle"), output, columns = "id",
-                   dictionary_encoding = list(columns = c(text = TRUE))),
-               "Unknown `dictionary_encoding$columns` selector: text.", fixed = TRUE)
+                   dictionary_encoding = list(cols = c(text = TRUE))),
+               "Unknown `dictionary_encoding$cols` selector: text.", fixed = TRUE)
   expect_error(sas7bdat_to_parquet(example_path("rle"), output, columns = "id",
                    missing_tags = TRUE,
-                   dictionary_encoding = list(columns = c("1:2" = TRUE))),
+                   dictionary_encoding = list(cols = c("1:2" = TRUE))),
                "Out-of-range", fixed = TRUE)
   expect_error(sas7bdat_to_parquet(example_path("rle"), output,
                    columns = c("id", "text"),
-                   dictionary_encoding = list(columns = c("1:2" = TRUE, id = FALSE))),
+                   dictionary_encoding = list(cols = c("1:2" = TRUE, id = FALSE))),
                "Conflicting", fixed = TRUE)
   expect_length(list.files(directory, all.files = TRUE, no.. = TRUE), 0)
   local_mocked_bindings(
@@ -285,5 +287,8 @@ test_that("invalid dictionary overrides do not publish incomplete files", {
   expect_error(sas7bdat_to_parquet(example_path("rle"), output,
                                   dictionary_encoding = list(numeric = 1)),
                "dictionary_encoding$numeric", fixed = TRUE)
+  expect_error(sas7bdat_to_parquet(example_path("rle"), output,
+                                  dictionary_encoding = list(columns = c(id = TRUE))),
+               "Unknown `dictionary_encoding` settings: columns.", fixed = TRUE)
   expect_length(list.files(directory, all.files = TRUE, no.. = TRUE), 0)
 })

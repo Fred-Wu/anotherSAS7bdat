@@ -26,28 +26,16 @@
 #'   in interactive R sessions and hides it when running via `Rscript`.
 #'   Progress uses the SAS row count and updates after each batch is written.
 #'   It reaches 100% only after the completed output file is published.
-#' @param use_dictionary A logical value controlling the default Parquet
-#'   dictionary encoding for all columns. The default, `TRUE`, preserves the
-#'   existing behaviour. Set to `FALSE` to disable it by default.
-#'   Enabling it allows dictionary encoding; Arrow may fall back to plain
-#'   encoding if a dictionary grows too large.
-#' @param dictionary_encoding Optional named list of dictionary encoding
-#'   overrides, or `NULL` (default). Supported type names are `numeric`
-#'   (including integer-valued SAS numbers), `character`, `date`, `datetime`,
-#'   and `time`, each with a single logical value. The optional `columns`
-#'   entry is a named logical vector of column settings. Names may be exact
-#'   column names, quoted 1-based positions (e.g. `"4"`), inclusive positional
-#'   ranges (e.g. `"1:3"`), or inclusive named ranges (e.g. `"ID:NAME"`).
-#'   Positions and ranges follow the original SAS column order when
-#'   `columns = NULL`, or the order specified by the `columns` selection
-#'   otherwise. Generated missing-tag columns are not included in positions
-#'   or ranges but can be addressed by their exact names. Exact names take
-#'   precedence over selector syntax. Overlapping selectors must agree.
-#'   Column overrides take precedence over type overrides, which take
-#'   precedence over `use_dictionary`. With
-#'   `dates = FALSE`, SAS dates, datetimes and times are treated as numeric.
-#'   Generated missing-tag columns are treated as character. Dictionary
-#'   encoding is lossless; settings may affect conversion time and file size.
+#' @param use_dictionary Logical (`TRUE` or `FALSE`). Default dictionary
+#'   encoding setting for all columns; defaults to `TRUE`.
+#' @param dictionary_encoding A named list of logical values (`TRUE` or `FALSE`),
+#'   or `NULL` (default). Type entries are `numeric`, `character`,
+#'   `date`, `datetime`, and `time`. The optional `cols` entry is a named
+#'   logical vector, e.g. `c(id = FALSE, age_group = TRUE)`.
+#'   Type settings override `use_dictionary`; settings in `cols` override
+#'   type settings.
+#'   `cols` also accepts positions and inclusive ranges.
+#'   See Details for column selectors.
 #' @return An invisible list containing `path`, `rows`, `chunks`, `completed`,
 #'   and `missing_tag_columns`, a named mapping from numeric source columns to
 #'   their tag columns (empty when `missing_tags = FALSE`).
@@ -89,6 +77,21 @@
 #' it only after reading and writing finish successfully. Errors and interrupts
 #' close the reader and remove the incomplete temporary output. Empty SAS files
 #' produce a valid empty Parquet file with the selected schema.
+#'
+#' Dictionary column selectors accept names, positions, and inclusive ranges.
+#' Use quoted positions and ranges as names in `cols`:
+#' ```r
+#' dictionary_encoding = list(
+#'   cols = c("4" = FALSE, "1:3" = FALSE, "id:age_group" = FALSE)
+#' )
+#' ```
+#' Positions and ranges follow SAS column order, or the order supplied to
+#' `columns` when selecting a subset.
+#' Exact names take precedence; overlapping selectors must agree. Generated
+#' missing-tag columns can be selected by name only and use the `character`
+#' setting. With `dates = FALSE`, temporal columns use the `numeric` setting.
+#' Dictionary encoding is lossless and can affect conversion time and file
+#' size. Arrow may use plain encoding if a dictionary grows too large.
 #' @export
 #' @examples
 #' if (requireNamespace("arrow", quietly = TRUE) &&
@@ -222,7 +225,7 @@ validate_parquet_dictionary <- function(use_dictionary, dictionary_encoding) {
     stop("`dictionary_encoding` must be NULL or a uniquely named list.", call. = FALSE)
   }
   types <- c("numeric", "character", "date", "datetime", "time")
-  unknown <- setdiff(names(dictionary_encoding), c(types, "columns"))
+  unknown <- setdiff(names(dictionary_encoding), c(types, "cols"))
   if (length(unknown)) {
     stop(sprintf("Unknown `dictionary_encoding` settings: %s.",
                  paste(unknown, collapse = ", ")), call. = FALSE)
@@ -233,11 +236,11 @@ validate_parquet_dictionary <- function(use_dictionary, dictionary_encoding) {
            call. = FALSE)
     }
   }
-  if ("columns" %in% names(dictionary_encoding)) {
-    columns <- dictionary_encoding[["columns"]]
-    if (!is.vector(columns, mode = "logical") || anyNA(columns) ||
-        !valid_names(columns)) {
-      stop(paste0("`dictionary_encoding$columns` must be a uniquely named ",
+  if ("cols" %in% names(dictionary_encoding)) {
+    cols <- dictionary_encoding[["cols"]]
+    if (!is.vector(cols, mode = "logical") || anyNA(cols) ||
+        !valid_names(cols)) {
+      stop(paste0("`dictionary_encoding$cols` must be a uniquely named ",
                   "logical vector without missing values."), call. = FALSE)
     }
   }
@@ -251,7 +254,7 @@ parquet_dictionary_settings <- function(field_names, source_columns, dates,
                                         use_dictionary, dictionary_encoding) {
   if (!length(dictionary_encoding)) return(unname(use_dictionary))
   overrides <- parquet_dictionary_columns(
-    field_names, source_columns$name, dictionary_encoding[["columns"]]
+    field_names, source_columns$name, dictionary_encoding[["cols"]]
   )
   if (!length(field_names)) return(unname(use_dictionary))
 
@@ -266,7 +269,7 @@ parquet_dictionary_settings <- function(field_names, source_columns, dates,
   types[is.na(types)] <- "character"
 
   settings <- rep(unname(use_dictionary), length(field_names))
-  for (type in setdiff(names(dictionary_encoding), "columns")) {
+  for (type in setdiff(names(dictionary_encoding), "cols")) {
     settings[types == type] <- unname(dictionary_encoding[[type]])
   }
   selected <- !is.na(overrides)
@@ -285,7 +288,7 @@ parquet_dictionary_columns <- function(field_names, input_names, columns) {
       if (grepl("^[0-9]+(:[0-9]+)?$", selector)) {
         ends <- as.numeric(strsplit(selector, ":", fixed = TRUE)[[1L]])
         if (any(!is.finite(ends) | ends < 1 | ends > length(input_names))) {
-          stop(sprintf("Out-of-range `dictionary_encoding$columns` selector: %s.",
+          stop(sprintf("Out-of-range `dictionary_encoding$cols` selector: %s.",
                        selector), call. = FALSE)
         }
         selected <- seq.int(ends[1L], ends[length(ends)])
@@ -298,7 +301,7 @@ parquet_dictionary_columns <- function(field_names, input_names, columns) {
           if (!anyNA(selected)) selected <- seq.int(selected[1L], selected[2L])
         }
         if (anyNA(selected)) {
-          stop(sprintf("Unknown `dictionary_encoding$columns` selector: %s.",
+          stop(sprintf("Unknown `dictionary_encoding$cols` selector: %s.",
                        selector), call. = FALSE)
         }
       }
@@ -306,7 +309,7 @@ parquet_dictionary_columns <- function(field_names, input_names, columns) {
     }
     value <- columns[[i]]
     if (any(!is.na(overrides[positions]) & overrides[positions] != value)) {
-      stop(sprintf("Conflicting `dictionary_encoding$columns` selector: %s.",
+      stop(sprintf("Conflicting `dictionary_encoding$cols` selector: %s.",
                    selector), call. = FALSE)
     }
     overrides[positions] <- value
