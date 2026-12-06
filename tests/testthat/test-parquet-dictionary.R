@@ -185,31 +185,63 @@ test_that("dictionary settings control actual Parquet output without changing va
   }
 })
 
-test_that("dictionary overrides preserve reordered columns, temporal values and tags", {
+test_that("dictionary overrides encode reordered temporal and tag columns correctly", {
   skip_if_not_installed("arrow", "18.1.0")
   skip_if_not(arrow::arrow_with_parquet(), "Arrow was built without Parquet support")
   directory <- tempfile()
   dir.create(directory)
   on.exit(unlink(directory, recursive = TRUE))
   path <- example_path("rle")
-  columns <- c("recorded_at", "text", "id", "visit_time", "visit_date")
+  # Include amount so generated tag fields contain real special missing tags.
+  columns <- c("recorded_at", "text", "amount", "visit_time", "visit_date")
+  dictionary_flags <- function(path) {
+    lapply(parquet_column_encodings(path), function(group) {
+      # PLAIN (0) also encodes dictionary pages, so only these enum values
+      # establish dictionary encoding of data: PLAIN_DICTIONARY (2) or
+      # RLE_DICTIONARY (8). These small row groups cannot exhaust a dictionary.
+      vapply(group, function(encodings) any(encodings %in% c(2, 8)), logical(1))
+    })
+  }
   for (dates in c(TRUE, FALSE)) {
     baseline <- tempfile(tmpdir = directory, fileext = ".parquet")
-    output <- tempfile(tmpdir = directory, fileext = ".parquet")
     args <- list(path = path, columns = columns, dates = dates,
                  missing_tags = TRUE, chunk_rows = 17L, progress = FALSE)
     expected <- do.call(sas7bdat_to_parquet, c(args, list(output = baseline)))
-    result <- do.call(sas7bdat_to_parquet, c(args, list(
-      output = output, use_dictionary = FALSE,
-      dictionary_encoding = list(
-        numeric = TRUE, date = TRUE, datetime = FALSE, time = TRUE,
-        character = TRUE,
-        columns = c("3" = FALSE, "recorded_at:text" = TRUE, id__sas_missing = FALSE)
+    reference <- arrow::read_parquet(baseline)
+    expected_dictionary <- c(
+      recorded_at = !dates, text = TRUE, amount = FALSE,
+      visit_time = !dates, visit_date = !dates,
+      recorded_at__sas_missing = FALSE, amount__sas_missing = TRUE,
+      visit_time__sas_missing = FALSE, visit_date__sas_missing = FALSE
+    )
+    expect_identical(names(reference), names(expected_dictionary))
+    default_dictionary <- setNames(rep(TRUE, length(expected_dictionary)),
+                                   names(expected_dictionary))
+    expect_identical(dictionary_flags(baseline),
+                     rep(list(default_dictionary), expected$chunks))
+
+    # Complementary settings exercise both encodings for every field. Raw
+    # temporal values must follow numeric, and a column override must beat the
+    # character setting for tags. Inspect every row group, not just the first.
+    for (invert in c(FALSE, TRUE)) {
+      settings <- list(
+        numeric = TRUE, date = FALSE, datetime = FALSE, time = FALSE,
+        character = FALSE,
+        columns = c("3" = FALSE, "text:text" = TRUE, amount__sas_missing = TRUE)
       )
-    )))
-    expect_identical(result$missing_tag_columns, expected$missing_tag_columns)
-    expect_equal(result$chunks, expected$chunks)
-    expect_identical(arrow::read_parquet(output), arrow::read_parquet(baseline))
+      if (invert) settings <- lapply(settings, function(x) !x)
+      output <- tempfile(tmpdir = directory, fileext = ".parquet")
+      result <- do.call(sas7bdat_to_parquet, c(args, list(
+        output = output, use_dictionary = !invert, dictionary_encoding = settings
+      )))
+      expect_true(result$completed)
+      expect_identical(result$missing_tag_columns, expected$missing_tag_columns)
+      expect_equal(result$chunks, expected$chunks)
+      expect_identical(arrow::read_parquet(output), reference)
+      flags <- if (invert) !expected_dictionary else expected_dictionary
+      expect_identical(dictionary_flags(output), rep(list(flags), result$chunks),
+                       info = paste("dates =", dates, ", invert =", invert))
+    }
   }
 })
 
