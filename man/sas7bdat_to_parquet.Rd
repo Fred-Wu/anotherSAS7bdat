@@ -66,7 +66,9 @@ It reaches 100\% only after the completed output file is published.}
 
 \item{use_dictionary}{A logical value controlling the default Parquet
 dictionary encoding for all columns. The default, \code{TRUE}, preserves the
-existing behaviour. Set to \code{FALSE} to disable it by default.}
+existing behaviour. Set to \code{FALSE} to disable it by default.
+Enabling it allows dictionary encoding; Arrow may fall back to plain
+encoding if a dictionary grows too large.}
 
 \item{dictionary_encoding}{Optional named list of dictionary encoding
 overrides, or \code{NULL} (default). Supported type names are \code{numeric}

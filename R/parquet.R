@@ -29,6 +29,8 @@
 #' @param use_dictionary A logical value controlling the default Parquet
 #'   dictionary encoding for all columns. The default, `TRUE`, preserves the
 #'   existing behaviour. Set to `FALSE` to disable it by default.
+#'   Enabling it allows dictionary encoding; Arrow may fall back to plain
+#'   encoding if a dictionary grows too large.
 #' @param dictionary_encoding Optional named list of dictionary encoding
 #'   overrides, or `NULL` (default). Supported type names are `numeric`
 #'   (including integer-valued SAS numbers), `character`, `date`, `datetime`,

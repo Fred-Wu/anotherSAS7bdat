@@ -128,26 +128,61 @@ test_that("dictionary settings control actual Parquet output without changing va
                      dictionary_encoding = list(numeric = FALSE, character = FALSE,
                                                 columns = c("1:1" = TRUE)))
   )
-  sizes <- setNames(numeric(length(cases)), names(cases))
-  for (name in names(cases)) {
-    output <- file.path(directory, paste0(name, ".parquet"))
-    result <- do.call(sas7bdat_to_parquet, c(
-      list(path = path, output = output, chunk_rows = 4096L,
-           compression = "uncompressed", progress = FALSE),
-      cases[[name]]
-    ))
-    expect_true(result$completed)
-    expect_equal(result$rows, 4096)
-    expect_equal(result$chunks, 1)
-    actual <- arrow::read_parquet(output)
-    expect_identical(plain_values(actual), plain_values(input))
-    if (name == "default") reference <- actual
-    else expect_identical(actual, reference)
-    sizes[[name]] <- file.size(output)
+  cases$text_range <- list(use_dictionary = FALSE,
+                          dictionary_encoding = list(columns = c("text:text" = TRUE)))
+  cases$code_range <- list(use_dictionary = FALSE,
+                          dictionary_encoding = list(columns = c("code:code" = TRUE)))
+  cases$both_range <- list(use_dictionary = FALSE,
+                          dictionary_encoding = list(columns = c("code:text" = TRUE)))
+  for (columns in list(c("code", "text"), c("text", "code"))) {
+    # Positional selectors must follow the selection order, just like named
+    # ranges. Size checks detect settings accidentally applied to the other type.
+    cases$code_only$dictionary_encoding$columns <-
+      setNames(TRUE, paste0(match("code", columns), ":", match("code", columns)))
+    sizes <- setNames(numeric(length(cases)), names(cases))
+    for (name in names(cases)) {
+      output <- tempfile(tmpdir = directory, fileext = ".parquet")
+      result <- do.call(sas7bdat_to_parquet, c(
+        list(path = path, output = output, columns = columns, chunk_rows = 4096L,
+             compression = "uncompressed", progress = FALSE),
+        cases[[name]]
+      ))
+      expect_true(result$completed)
+      expect_equal(result$rows, 4096)
+      expect_equal(result$chunks, 1)
+      actual <- arrow::read_parquet(output)
+      expect_identical(plain_values(actual), plain_values(input[columns]))
+      if (name == "default") reference <- actual
+      else expect_identical(actual, reference)
+      sizes[[name]] <- file.size(output)
+    }
+    expect_lt(sizes[["default"]], sizes[["text_only"]])
+    expect_lt(sizes[["text_only"]], sizes[["code_only"]])
+    expect_lt(sizes[["code_only"]], sizes[["plain"]])
+    expect_equal(sizes[["text_range"]], sizes[["text_only"]])
+    expect_equal(sizes[["code_range"]], sizes[["code_only"]])
+    expect_equal(sizes[["both_range"]], sizes[["default"]])
   }
-  expect_lt(sizes[["default"]], sizes[["text_only"]])
-  expect_lt(sizes[["text_only"]], sizes[["code_only"]])
-  expect_lt(sizes[["code_only"]], sizes[["plain"]])
+
+  for (column in names(input)) {
+    sizes <- numeric(2)
+    for (enabled in c(FALSE, TRUE)) {
+      output <- tempfile(tmpdir = directory, fileext = ".parquet")
+      result <- sas7bdat_to_parquet(
+        path, output, columns = column, chunk_rows = 4096L,
+        compression = "uncompressed", progress = FALSE,
+        use_dictionary = !enabled,
+        dictionary_encoding = list(columns = setNames(enabled, column))
+      )
+      expect_true(result$completed)
+      expect_equal(result$rows, 4096)
+      expect_equal(result$chunks, 1)
+      expect_identical(plain_values(arrow::read_parquet(output)),
+                       plain_values(input[column]))
+      sizes[as.integer(enabled) + 1L] <- file.size(output)
+    }
+    expect_lt(sizes[2L], sizes[1L])
+  }
 })
 
 test_that("dictionary overrides preserve reordered columns, temporal values and tags", {

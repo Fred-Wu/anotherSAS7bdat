@@ -199,6 +199,8 @@ Individual column settings override type settings, which override
 `use_dictionary`. With `dates = FALSE`, SAS temporal values are numeric;
 generated missing-tag columns are character. These lossless encoding settings
 may affect conversion time and file size.
+Enabling dictionary encoding does not guarantee its use for every data page:
+Arrow may fall back to plain encoding if a dictionary grows too large.
 
 ## Benchmarks
 
