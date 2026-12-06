@@ -116,9 +116,7 @@ test_that("dictionary settings control actual Parquet output without changing va
   on.exit(unlink(c(path, directory), recursive = TRUE))
   suppressWarnings(haven::write_sas(input, path))
 
-  # Uncompressed output makes the large size differences from dictionary
-  # encoding observable without relying on codec-dependent size comparisons.
-  # The longer text column saves more bytes than the numeric column.
+  # Inspect stored encodings directly; file sizes also depend on writer details.
   cases <- list(
     default = list(),
     plain = list(use_dictionary = FALSE),
@@ -134,12 +132,16 @@ test_that("dictionary settings control actual Parquet output without changing va
                           dictionary_encoding = list(columns = c("code:code" = TRUE)))
   cases$both_range <- list(use_dictionary = FALSE,
                           dictionary_encoding = list(columns = c("code:text" = TRUE)))
+  enabled_columns <- list(
+    default = c("code", "text"), plain = character(),
+    text_only = "text", code_only = "code",
+    text_range = "text", code_range = "code", both_range = c("code", "text")
+  )
   for (columns in list(c("code", "text"), c("text", "code"))) {
     # Positional selectors must follow the selection order, just like named
-    # ranges. Size checks detect settings accidentally applied to the other type.
+    # ranges. Metadata checks catch settings applied to the wrong column.
     cases$code_only$dictionary_encoding$columns <-
       setNames(TRUE, paste0(match("code", columns), ":", match("code", columns)))
-    sizes <- setNames(numeric(length(cases)), names(cases))
     for (name in names(cases)) {
       output <- tempfile(tmpdir = directory, fileext = ".parquet")
       result <- do.call(sas7bdat_to_parquet, c(
@@ -154,18 +156,12 @@ test_that("dictionary settings control actual Parquet output without changing va
       expect_identical(plain_values(actual), plain_values(input[columns]))
       if (name == "default") reference <- actual
       else expect_identical(actual, reference)
-      sizes[[name]] <- file.size(output)
+      flags <- setNames(columns %in% enabled_columns[[name]], columns)
+      expect_identical(parquet_dictionary_flags(output), list(flags), info = name)
     }
-    expect_lt(sizes[["default"]], sizes[["text_only"]])
-    expect_lt(sizes[["text_only"]], sizes[["code_only"]])
-    expect_lt(sizes[["code_only"]], sizes[["plain"]])
-    expect_equal(sizes[["text_range"]], sizes[["text_only"]])
-    expect_equal(sizes[["code_range"]], sizes[["code_only"]])
-    expect_equal(sizes[["both_range"]], sizes[["default"]])
   }
 
   for (column in names(input)) {
-    sizes <- numeric(2)
     for (enabled in c(FALSE, TRUE)) {
       output <- tempfile(tmpdir = directory, fileext = ".parquet")
       result <- sas7bdat_to_parquet(
@@ -179,10 +175,33 @@ test_that("dictionary settings control actual Parquet output without changing va
       expect_equal(result$chunks, 1)
       expect_identical(plain_values(arrow::read_parquet(output)),
                        plain_values(input[column]))
-      sizes[as.integer(enabled) + 1L] <- file.size(output)
+      expect_identical(parquet_dictionary_flags(output), list(setNames(enabled, column)))
     }
-    expect_lt(sizes[2L], sizes[1L])
   }
+})
+
+test_that("dictionary ranges use original SAS order with columns = NULL", {
+  skip_if_not_installed("arrow", "18.1.0")
+  skip_if_not(arrow::arrow_with_parquet(), "Arrow was built without Parquet support")
+  output <- tempfile(fileext = ".parquet")
+  on.exit(unlink(output))
+  result <- sas7bdat_to_parquet(
+    example_path("rle"), output, columns = NULL, missing_tags = TRUE,
+    chunk_rows = 17L, progress = FALSE, use_dictionary = FALSE,
+    dictionary_encoding = list(columns = c("2:4" = TRUE, "6:7" = TRUE))
+  )
+  flags <- c(
+    id = FALSE, group = TRUE, text = TRUE, amount = TRUE, visit_date = FALSE,
+    visit_time = TRUE, recorded_at = TRUE, notes = FALSE,
+    id__sas_missing = FALSE, amount__sas_missing = FALSE,
+    visit_date__sas_missing = FALSE, visit_time__sas_missing = FALSE,
+    recorded_at__sas_missing = FALSE
+  )
+  expect_true(result$completed)
+  expect_equal(result$rows, 120)
+  expect_equal(result$chunks, 8)
+  expect_identical(names(arrow::read_parquet(output)), names(flags))
+  expect_identical(parquet_dictionary_flags(output), rep(list(flags), result$chunks))
 })
 
 test_that("dictionary overrides encode reordered temporal and tag columns correctly", {
@@ -194,14 +213,6 @@ test_that("dictionary overrides encode reordered temporal and tag columns correc
   path <- example_path("rle")
   # Include amount so generated tag fields contain real special missing tags.
   columns <- c("recorded_at", "text", "amount", "visit_time", "visit_date")
-  dictionary_flags <- function(path) {
-    lapply(parquet_column_encodings(path), function(group) {
-      # PLAIN (0) also encodes dictionary pages, so only these enum values
-      # establish dictionary encoding of data: PLAIN_DICTIONARY (2) or
-      # RLE_DICTIONARY (8). These small row groups cannot exhaust a dictionary.
-      vapply(group, function(encodings) any(encodings %in% c(2, 8)), logical(1))
-    })
-  }
   for (dates in c(TRUE, FALSE)) {
     baseline <- tempfile(tmpdir = directory, fileext = ".parquet")
     args <- list(path = path, columns = columns, dates = dates,
@@ -217,7 +228,7 @@ test_that("dictionary overrides encode reordered temporal and tag columns correc
     expect_identical(names(reference), names(expected_dictionary))
     default_dictionary <- setNames(rep(TRUE, length(expected_dictionary)),
                                    names(expected_dictionary))
-    expect_identical(dictionary_flags(baseline),
+    expect_identical(parquet_dictionary_flags(baseline),
                      rep(list(default_dictionary), expected$chunks))
 
     # Complementary settings exercise both encodings for every field. Raw
@@ -239,7 +250,7 @@ test_that("dictionary overrides encode reordered temporal and tag columns correc
       expect_equal(result$chunks, expected$chunks)
       expect_identical(arrow::read_parquet(output), reference)
       flags <- if (invert) !expected_dictionary else expected_dictionary
-      expect_identical(dictionary_flags(output), rep(list(flags), result$chunks),
+      expect_identical(parquet_dictionary_flags(output), rep(list(flags), result$chunks),
                        info = paste("dates =", dates, ", invert =", invert))
     }
   }

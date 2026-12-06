@@ -101,7 +101,10 @@ test_that("special missing tags and temporal edge cases are preserved explicitly
   numeric_output <- tempfile(fileext = ".parquet")
   on.exit(unlink(c(path, output, default_output, numeric_output)))
   suppressWarnings(haven::write_sas(input, path))
-  result <- sas7bdat_to_parquet(path, output, chunk_rows = 3L, missing_tags = TRUE)
+  result <- sas7bdat_to_parquet(
+    path, output, chunk_rows = 3L, missing_tags = TRUE,
+    dictionary_encoding = list(columns = c(number__sas_missing.1 = FALSE))
+  )
   data <- arrow::read_parquet(output)
   raw <- collect_chunks(path, dates = FALSE)$data
   expect_equal(data$time, raw$time, ignore_attr = TRUE)
@@ -112,6 +115,11 @@ test_that("special missing tags and temporal edge cases are preserved explicitly
   expect_identical(data$text, raw$text)
   expect_identical(data$number__sas_missing, rep("existing", length(values)))
   expect_identical(unname(result$missing_tag_columns["number"]), "number__sas_missing.1")
+  # The generated collision suffix is independently addressable; the existing
+  # source column and the other generated tag column keep their default encoding.
+  flags <- c(time = TRUE, number = TRUE, number__sas_missing = TRUE, text = TRUE,
+             time__sas_missing = TRUE, number__sas_missing.1 = FALSE)
+  expect_identical(parquet_dictionary_flags(output), rep(list(flags), result$chunks))
   for (name in c("time", "number")) {
     expect_identical(data[[result$missing_tag_columns[[name]]]], haven::na_tag(raw[[name]]))
   }

@@ -73,3 +73,11 @@ parquet_column_encodings <- function(path) {
     setNames(lapply(columns, function(column) unlist(column[["2"]])), names)
   })
 }
+
+parquet_dictionary_flags <- function(path) {
+  lapply(parquet_column_encodings(path), function(group) {
+    # PLAIN (0) also encodes dictionary pages. Only PLAIN_DICTIONARY (2) and
+    # RLE_DICTIONARY (8) establish dictionary encoding of the data pages.
+    vapply(group, function(encodings) any(encodings %in% c(2, 8)), logical(1))
+  })
+}
