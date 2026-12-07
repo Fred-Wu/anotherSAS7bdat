@@ -1,3 +1,6 @@
+#ifndef INCLUDE_READSTAT_ICONV_H
+#define INCLUDE_READSTAT_ICONV_H
+
 #include <iconv.h>
 
 /* ICONV_CONST defined by autotools during configure according
@@ -13,3 +16,5 @@ typedef struct readstat_charset_entry_s {
     int     code;
     char    name[32];
 } readstat_charset_entry_t;
+
+#endif /* INCLUDE_READSTAT_ICONV_H */
