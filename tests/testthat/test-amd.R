@@ -202,7 +202,16 @@ test_that("fallback preserves deleted-row accounting", {
     for (name in names(expected)) attributes(expected[[name]]) <- attributes(original[[name]])
     rownames(expected) <- NULL
     expect_identical(collect_chunks(path)$data, expected)
-    expect_identical(sas7bdat_read_all(path, chunk_rows = 17L), expected)
+    # rbind() on hms columns can drop labels and SAS formats. Use the
+    # original single native chunk as the metadata-preserving full-read oracle.
+    original_reader <- sas7bdat_open(example_path(compression), chunk_rows = 120L)
+    original_full <- sas7bdat_read_chunk(original_reader)
+    sas7bdat_close(original_reader)
+    expected_full <- original_full[-1L, , drop = FALSE]
+    for (name in names(expected_full))
+      attributes(expected_full[[name]]) <- attributes(original_full[[name]])
+    rownames(expected_full) <- NULL
+    expect_identical(sas7bdat_read_all(path, chunk_rows = 17L), expected_full)
     unlink(path)
   }
 })
@@ -287,4 +296,41 @@ test_that("a corrupt AMD block fails during required fallback", {
   expect_error(sas7bdat_open(path), "Invalid file")
   # Error cleanup must not poison subsequent readers.
   expect_equal(nrow(collect_chunks(example_path("rdc"))$data), 120L)
+})
+
+test_that("duplicate decoded names cannot suppress the mapped row-end callback", {
+  # Reuse the name reference of the earlier text column for the final notes
+  # column. Only metadata changes, not the original observation bytes.
+  for (compression in c("uncompressed", "rle", "rdc")) {
+    source <- amd_source(compression)
+    page <- source$pages[[1L]]
+    headers <- Filter(function(sh) sh$signature == 0xffffffff, amd_subheaders(page))
+    refs <- unlist(lapply(headers, function(sh)
+      sh$offset + 12L + 8L * (seq_len((sh$length - 20L) / 8L) - 1L)))
+    stopifnot(length(refs) == 8L)
+    page[refs[8L] + seq_len(6L)] <- page[refs[3L] + seq_len(6L)]
+    source$pages[[1L]] <- page
+    path <- amd_write(source)
+    on.exit(unlink(path), add = TRUE)
+    expected <- collect_chunks(example_path(compression), columns = "text",
+                               chunk_rows = 120L)$chunks[[1L]]
+    expect_true(any(expected$text == ""))
+    actual <- sas7bdat_read_all(path, columns = "text", chunk_rows = 17L)
+    expect_identical(actual, expected)
+    reader <- sas7bdat_open(path, columns = "text", chunk_rows = 17L)
+    on.exit(sas7bdat_close(reader), add = TRUE)
+    first <- sas7bdat_read_chunk(reader, 7L)
+    expected_first <- expected$text[1:7]
+    attributes(expected_first) <- attributes(expected$text)
+    expect_identical(first$text, expected_first)
+    sas7bdat_close(reader)
+    seen <- character()
+    result <- sas7bdat_read(path, columns = "text", chunk_rows = 17L,
+      callback = function(chunk) {
+        seen <<- c(seen, as.character(chunk$text))
+      })
+    expect_true(result$completed)
+    expect_equal(result$rows, 120)
+    expect_identical(seen, as.character(expected$text))
+  }
 })

@@ -79,8 +79,11 @@ sas_data <- sas7bdat_read_all(path, chunk_rows = 100000L)
 ```
 
 The native decoder still reads in bounded batches, but the complete R data
-frame must fit in memory. The callback and manual reader examples below
-illustrate the existing chunk-based interfaces and retain temporary chunks.
+frame must fit in memory. The callback and manual reader interfaces use the
+same optimized decoder and R column construction, without allocating the
+full data frame. Use them to read part of a file, stop early, or process
+datasets larger than available RAM. The examples below retain temporary
+chunks only to illustrate how to combine them.
 
 For faster binding of many chunks, use
 [`data.table::rbindlist()`](https://rdatatable.gitlab.io/data.table/reference/rbindlist.html)

@@ -207,11 +207,14 @@ physical observations are rejected in this version, before counter overflow.
 To retain the entire dataset without allocating intermediate R data
 frames, use \code{sas7bdat_read_all()}. It preallocates ordinary R columns
 using the declared live observation count, fills them from native batches,
-and checks the row count and parser completion before returning.
+and checks the delivered row count and parser completion before returning.
+ReadStat reads up to the declared observation count; this is not an
+independent scan for undeclared observations or unused pages.
 The entire decoded dataset must fit in R memory. The row and byte
 targets limit native batches, not the final data frame.
-The callback and manual reader interfaces remain suitable for processing
-or retaining only selected chunks.
+The callback and manual reader interfaces use the same optimized decoder
+and R column construction, but allocate only the requested chunks.
+Use them for partial reads or processing without retaining all rows.
 }
 \section{Closing and stopping}{
 
