@@ -786,17 +786,24 @@ SEXP native_next(SEXP ptr, int n, bool dates) {
         names[i] = utf8(col.name);
         Rcpp::RObject output;
         if (col.string) {
+            // Rf_allocVector(STRSXP, ...) initializes every element to
+            // R_BlankString, even with Rcpp::no_init(). Leave empty cells alone.
             Rcpp::CharacterVector x(Rcpp::no_init(delivery.rows));
             int dest = 0;
             for (const auto& slice : delivery.slices) {
                 const Values& values = slice.batch->columns[i];
-                // The length-delimited R API also accepts zero-length strings.
-                // Use a valid base even for an entirely empty text arena.
-                const char* text = values.text.empty() ? "" : values.text.data();
+                if (values.offsets[slice.begin] == values.offsets[slice.end]) {
+                    reader.check_interrupt();
+                    dest += slice.end - slice.begin;
+                    continue;
+                }
+                // A non-empty slice necessarily has a valid text arena.
+                const char* text = values.text.data();
                 for (int j = slice.begin; j < slice.end; ++j, ++dest) {
                     if (dest % 16384 == 0) reader.check_interrupt();
                     size_t begin = values.offsets[j];
                     size_t length = values.offsets[j + 1] - begin;
+                    if (length == 0) continue;
                     if (length > INT_MAX) Rcpp::stop("SAS string exceeds R's string length limit.");
                     SET_STRING_ELT(x, dest, Rf_mkCharLenCE(text + begin,
                         static_cast<int>(length), CE_UTF8));

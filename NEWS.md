@@ -8,8 +8,9 @@
   decision to skip redundant value callbacks except for the last selected
   column; reconstruct empty offsets in bulk without storing per-cell
   terminators, and copy contiguous Arrow text payloads once per slice.
-  Numeric missing values and chunk-size accounting retain their existing
-  behavior.
+  R character-vector construction leaves preinitialized empty strings
+  untouched and bypasses entirely empty slices. Numeric missing values
+  and chunk-size accounting retain their existing behavior.
 
 # anotherSAS7bdat 0.1.0
 

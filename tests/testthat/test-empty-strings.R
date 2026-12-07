@@ -92,17 +92,24 @@ test_that("omitted callbacks preserve gaps, source order and the row-end marker"
   expect_true(length(rows) > 1L)
   expect_true(all(head(rows, -1L) == full))
   expect_lte(tail(rows, 1L), full)
-  # Changing the requested size slices prefetched buffers containing gaps.
-  reader <- sas7bdat_open(path, chunk_rows = 300L, columns = c("text", "tail"))
+  # Exercise blank-only slices of populated arenas, including a nonzero
+  # starting offset, as well as deliveries combining multiple native batches.
+  cols <- c("text", "tail")
+  reader <- sas7bdat_open(path, chunk_rows = 250L, columns = cols)
   on.exit(sas7bdat_close(reader), add = TRUE)
-  chunks <- list(sas7bdat_read_chunk(reader), sas7bdat_read_chunk(reader, 7L))
-  repeat {
-    chunk <- sas7bdat_read_chunk(reader, 103L)
-    if (is.null(chunk)) break
-    chunks[[length(chunks) + 1L]] <- chunk
+  start <- 1L
+  for (n in c(250L, 4L, 1L, 3L, 349L, 50L)) {
+    chunk <- sas7bdat_read_chunk(reader, n)
+    end <- min(start + n - 1L, nrow(expected))
+    expect_identical(plain_values(chunk), plain_values(expected[start:end, cols]))
+    expect_false(anyNA(chunk$text))
+    expect_false(anyNA(chunk$tail))
+    start <- end + 1L
+    if (n == 250L)
+      expect_equal(wait_for_decoded(reader, nrow(expected))$rows_decoded, nrow(expected))
   }
-  expect_identical(plain_values(do.call(rbind, chunks)),
-                   plain_values(expected[c("text", "tail")]))
+  expect_null(sas7bdat_read_chunk(reader))
+  expect_equal(sas7bdat_info(reader)$rows_delivered, nrow(expected))
 })
 
 test_that("Parquet preserves omitted character cells across batches and selection", {
