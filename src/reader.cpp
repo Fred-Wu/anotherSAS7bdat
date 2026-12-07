@@ -247,9 +247,9 @@ private:
     int requested_rows = 0;
     bool requested_sparse_text = false;
     int expected_columns = 0, last_selected = -1;
-    // Used only while ReadStat submits the schema; the final selected column
-    // must retain its value callback even when its string is empty.
-    readstat_variable_t* previous_selected = nullptr;
+    // ReadStat owns these pointers throughout schema submission. Configure
+    // suppression only after the actual source-to-output mapping is final.
+    std::vector<readstat_variable_t*> source_variables;
     std::vector<Column> source_columns;
     std::vector<int> source_to_output;
     std::unique_ptr<Batch> current, ready;
@@ -389,6 +389,13 @@ private:
             last_selected = std::max(last_selected, columns[i].source_index);
             minimum_row_bytes += columns[i].string ? sizeof(std::string) + 1 + 72 : 9;
         }
+        for (size_t i = 0; i < source_variables.size(); ++i) {
+            auto* variable = source_variables[i];
+            variable->skip_empty_string = source_to_output[i] >= 0 &&
+                static_cast<int>(i) != last_selected &&
+                variable->type == READSTAT_TYPE_STRING;
+        }
+        source_variables.clear();
         sample_text_bytes.assign(columns.size(), 0);
         text_per_row.assign(columns.size(), 1); // Historical estimate includes a logical terminator.
         std::unique_lock<std::mutex> lock(mutex);
@@ -441,17 +448,13 @@ private:
                 readstat_variable_get_storage_width(variable), index};
             bool keep = self->selected_names.empty();
             for (const auto& name : self->selected_names) if (name == col.name) keep = true;
-            // Variables are submitted in source order. Each later selected
-            // variable proves that its predecessor is not the row-end marker.
-            if (keep) {
-                if (self->previous_selected &&
-                    self->previous_selected->type == READSTAT_TYPE_STRING)
-                    self->previous_selected->skip_empty_string = 1;
-                self->previous_selected = variable;
-            }
+            // A name can match more than one source variable after decoding.
+            // Preserve the existing first-match selection semantics, but use
+            // the final mapping rather than this preliminary name match when
+            // deciding which callbacks can safely be omitted.
+            self->source_variables.push_back(variable);
             self->source_columns.push_back(std::move(col));
             if (index + 1 == self->expected_columns) {
-                self->previous_selected = nullptr;
                 int result = self->finish_schema();
                 if (result != READSTAT_HANDLER_OK) return result;
             }

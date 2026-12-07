@@ -14,8 +14,9 @@ static int readstat_convert_impl(char *dst, size_t dst_len, const char *src, siz
     }
     if (dst_len == 0) {
         return READSTAT_ERROR_CONVERT_LONG_STRING;
-    } else if (src_len == 0) {
-        /* All input was padding (or already empty); there is nothing to convert. */
+    } else if (src_len == 0 && value_len) {
+        /* SAS observation cells only. Keep both generic conversion entry
+         * points (including metadata conversion) on the original path. */
         if (skip_empty)
             return READSTAT_CONVERT_SKIPPED_EMPTY;
         dst[0] = '\0';

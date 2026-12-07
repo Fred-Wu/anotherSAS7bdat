@@ -26,15 +26,17 @@ Opening requires at least one declared page and a readable type for the final
 page. A final metadata page must be complete. A final DATA or COMP page may
 be short if its body is unused. Reading observations requires a complete page.
 
-Local modification: readstat_convert.c bypasses iconv for empty input after
-the existing padding trim and destination-size check, returning the same empty
-string. Non-empty input, including spaces in no-trim conversions, continues
-through the original conversion logic.
+Local modification: readstat_convert.c bypasses iconv for empty SAS
+observation cells after the existing padding trim and destination-size check,
+returning the same empty string. The generic readstat_convert() and
+readstat_convert_notrim() entry points, including metadata conversion,
+retain their original conversion behavior for empty and non-empty input.
 
 Local modification: readstat.h, readstat_convert.c and
 sas/readstat_sas7bdat_read.c support an opt-in per-variable skip_empty_string
-flag. The package enables it for selected character columns other than the
-final selected source column. The internal SAS converter returns a skipped
+flag. The package enables it only for mapped character columns other than
+the final selected source column, after finalizing the source-to-output
+mapping. This also preserves row completion if decoded names collide. The internal SAS converter returns a skipped
 status directly from the existing zero-trimmed-length branch, after
 destination-size validation. There is no separate post-conversion empty
 string check on populated cells. The final column still signals row

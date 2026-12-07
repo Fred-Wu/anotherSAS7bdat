@@ -45,14 +45,16 @@ static void check_empty(iconv_t converter) {
     assert(out == 'X');
     assert(readstat_convert(&out, 1, "   ", 3, converter) == READSTAT_OK);
     assert(out == '\0');
-    assert(converter_calls == before);
+    unsigned int calls = converter ? 1 : 0;
+    assert(converter_calls == before + calls);
 
-    check_value(readstat_convert, converter, "", 0, "", 0);
-    check_value(readstat_convert, converter, "        ", 8, "", 0);
-    check_value(readstat_convert, converter, "\0\0", 2, "", 0);
-    check_value(readstat_convert, converter, " \0 \0", 4, "", 0);
-    check_value(readstat_convert_notrim, converter, "", 0, "", 0);
-    check_value(readstat_convert_notrim, converter, "\0\0", 2, "", 0);
+    /* Generic conversion is unchanged, including its zero-length iconv call. */
+    check_value(readstat_convert, converter, "", 0, "", calls);
+    check_value(readstat_convert, converter, "        ", 8, "", calls);
+    check_value(readstat_convert, converter, "\0\0", 2, "", calls);
+    check_value(readstat_convert, converter, " \0 \0", 4, "", calls);
+    check_value(readstat_convert_notrim, converter, "", 0, "", calls);
+    check_value(readstat_convert_notrim, converter, "\0\0", 2, "", calls);
 }
 
 /* Exercise the actual SAS cell decoder, not a surrogate predicate. */
@@ -136,6 +138,98 @@ static void check_callbacks(iconv_t converter) {
     assert(state.calls == 5 && state.type == READSTAT_TYPE_DOUBLE && state.number == 0);
 }
 
+/* Compare the SAS-only path against the unchanged generic ReadStat path,
+ * using independent converter states and the exact historical C-string prefix.
+ * Run blank/nonblank interleavings on both opt-in and row-end paths. */
+static void compare_cell(iconv_t reference, iconv_t candidate, const char *src,
+        size_t src_len, size_t capacity, int skip_empty, int expected_status) {
+    char *old = malloc(capacity ? capacity : 1);
+    char *now = malloc(capacity ? capacity : 1);
+    assert(old && now);
+    memset(old, 'X', capacity ? capacity : 1);
+    memset(now, 'X', capacity ? capacity : 1);
+    size_t length = SIZE_MAX;
+    int expected = readstat_convert(old, capacity, src, src_len, reference);
+    if (expected_status >= 0) assert(expected == expected_status);
+    int actual = readstat_convert_sas_cell(now, capacity, src, src_len,
+            candidate, skip_empty, &length);
+    if (actual == READSTAT_CONVERT_SKIPPED_EMPTY) {
+        assert(skip_empty && expected == READSTAT_OK && old[0] == '\0');
+        assert(length == SIZE_MAX && now[0] == 'X');
+        for (size_t i = 0; i < src_len; ++i)
+            assert(src[i] == ' ' || src[i] == '\0');
+    } else {
+        assert(actual == expected);
+        if (actual == READSTAT_OK) {
+            assert(length == strlen(old));
+            assert(memcmp(old, now, length + 1) == 0);
+        }
+    }
+    free(old);
+    free(now);
+}
+
+static void compare_encoding(const char *encoding, const char *value, size_t width) {
+    iconv_t reference = iconv_open("UTF-8", encoding);
+    iconv_t candidate = iconv_open("UTF-8", encoding);
+    assert(reference != (iconv_t)-1 && candidate != (iconv_t)-1);
+    for (int skip = 0; skip <= 1; ++skip) {
+        compare_cell(reference, candidate, value, width, 128, skip, READSTAT_OK);
+        compare_cell(reference, candidate, " \0 \0", 4, 128, skip, READSTAT_OK);
+        compare_cell(reference, candidate, "", 0, 128, skip, READSTAT_OK);
+        compare_cell(reference, candidate, value, width, 128, skip, READSTAT_OK);
+        compare_cell(reference, candidate, ".", 1, 128, skip, READSTAT_OK);
+        compare_cell(reference, candidate, " ", 1, 0, skip, READSTAT_ERROR_CONVERT_LONG_STRING);
+    }
+    assert(iconv_close(reference) == 0);
+    assert(iconv_close(candidate) == 0);
+}
+
+static void check_unicode_and_errors(void) {
+    /* Chinese, Japanese, Korean, supplementary-plane and combining text. */
+    static const char utf8[] = "\xe4\xb8\xad\xe6\x96\x87"
+        "\xe6\x97\xa5\xe6\x9c\xac\xed\x95\x9c\xea\xb8\x80"
+        "\xf0\x9f\x98\x80" "e\xcc\x81\xc2\xa0";
+    compare_encoding("UTF-8", utf8, sizeof(utf8) - 1);
+    compare_encoding("GB18030", "\xd6\xd0\xce\xc4", 4);
+    compare_encoding("SHIFT-JIS", "\x93\xfa\x96\x7b", 4);
+    compare_encoding("CP949", "\xc7\xd1\xb1\xdb", 4);
+
+    iconv_t reference = iconv_open("UTF-8", "UTF-8");
+    iconv_t candidate = iconv_open("UTF-8", "UTF-8");
+    assert(reference != (iconv_t)-1 && candidate != (iconv_t)-1);
+    for (int skip = 0; skip <= 1; ++skip) {
+        compare_cell(reference, candidate, "\xff", 1, 128, skip, READSTAT_ERROR_CONVERT_BAD_STRING);
+        compare_cell(reference, candidate, "A\xe4\xb8", 3, 128, skip, READSTAT_OK);
+        compare_cell(reference, candidate, utf8, sizeof(utf8) - 1, 1, skip, READSTAT_ERROR_CONVERT_LONG_STRING);
+        compare_cell(reference, candidate, "\0A ", 3, 128, skip, READSTAT_OK);
+        compare_cell(reference, candidate, " ", 1, 1, skip, READSTAT_OK);
+    }
+    /* Maximum SAS character width, followed by an empty cell. */
+    char *wide = malloc(32767);
+    assert(wide);
+    memset(wide, 'A', 32767);
+    compare_cell(reference, candidate, wide, 32767, 4 * 32767 + 1, 1, READSTAT_OK);
+    compare_cell((iconv_t)0, (iconv_t)0, wide, 32767, 4 * 32767 + 1, 1, READSTAT_OK);
+    memset(wide, ' ', 32767);
+    compare_cell(reference, candidate, wide, 32767, 4 * 32767 + 1, 1, READSTAT_OK);
+    free(wide);
+    assert(iconv_close(reference) == 0);
+    assert(iconv_close(candidate) == 0);
+
+    /* A stateful converter must retain its shift state across skipped cells. */
+    reference = iconv_open("UTF-8", "ISO-2022-JP");
+    candidate = iconv_open("UTF-8", "ISO-2022-JP");
+    assert(reference != (iconv_t)-1 && candidate != (iconv_t)-1);
+    compare_cell(reference, candidate, "\x1b$B$\"", 5, 128, 1, READSTAT_OK);
+    compare_cell(reference, candidate, "   ", 3, 128, 1, READSTAT_OK);
+    compare_cell(reference, candidate, "$", 2, 128, 1, READSTAT_OK);
+    compare_cell(reference, candidate, "", 0, 128, 0, READSTAT_OK);
+    compare_cell(reference, candidate, "\x1b(B" "ASCII", 8, 128, 1, READSTAT_OK);
+    assert(iconv_close(reference) == 0);
+    assert(iconv_close(candidate) == 0);
+}
+
 int main(void) {
     iconv_t converter = iconv_open("UTF-8", "ISO-8859-1");
     assert(converter != (iconv_t)-1);
@@ -144,6 +238,7 @@ int main(void) {
     check_empty((iconv_t)0);
     check_callbacks(converter);
     check_callbacks((iconv_t)0);
+    check_unicode_and_errors();
 
     check_value(readstat_convert, converter, "J189    ", 8, "J189", 1);
     check_value(readstat_convert, converter, "  code  ", 8, "  code", 1);

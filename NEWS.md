@@ -8,17 +8,19 @@
 ## Changed
 
 * Locally modified ReadStat to skip character encoding conversion for empty
-  strings after trimming padding, preserving empty-string values in both
+  SAS observation cells after trimming padding, leaving generic metadata
+  conversion unchanged and preserving empty-string values in both
   SAS-to-R and SAS-to-Parquet reads. Use the existing zero-trimmed-length
   decision to skip redundant value callbacks except for the last selected
-  column; reconstruct empty offsets in bulk without storing per-cell
+  mapped source column, even if decoded column names collide; reconstruct
+  empty offsets in bulk without storing per-cell
   terminators, and copy contiguous Arrow text payloads once per slice.
   R character-vector construction leaves preinitialized empty strings
   untouched and bypasses entirely empty slices. Numeric missing values
   and chunk-size accounting retain their existing behavior.
 * Reuse ReadStat scratch capacity across observations and pass converted
   string lengths to the adapter instead of recomputing them there.
-* For R reads, store only populated character positions and offsets in sparse
+* For all R read interfaces, store only populated character positions and offsets in sparse
   batches, falling back to dense offsets when more than half the sampled
   rows are populated. Skip empty blocks in dense buffers and check interrupts
   outside the individual string-construction loop.
