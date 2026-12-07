@@ -26,6 +26,9 @@ if (base) {
     day = values, time = values, instant = values, blank = rep("", n),
     dense = rep(c(unicode, ""), length.out = n), sparse = rep("", n),
     stringsAsFactors = FALSE)
+  # Parquet DATE requires whole days. Preserve missing payloads verbatim.
+  valid <- !is.na(input$day)
+  input$day[valid] <- floor(input$day[valid])
   input$dense[401:600] <- ""
   input$sparse[c(1L, 255L, 256L, 257L, 599L, 600L, 601L, 1300L, 1301L)] <- unicode
   attr(input$day, "format.sas") <- "DATE9."
