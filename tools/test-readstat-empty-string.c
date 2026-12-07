@@ -96,29 +96,44 @@ static void check_callbacks(iconv_t converter) {
     col.width = 8;
 
     /* Default and last-selected-column behavior: blanks still notify. */
+    unsigned int before = converter_calls;
     assert(sas7bdat_handle_data_value(&variable, &col, "        ", &ctx) == READSTAT_OK);
     assert(state.calls == 1 && strcmp(state.text, "") == 0);
     variable.skip_empty_string = 1;
+    memset(scratch, 'X', sizeof(scratch));
     assert(sas7bdat_handle_data_value(&variable, &col, "        ", &ctx) == READSTAT_OK);
     assert(sas7bdat_handle_data_value(&variable, &col, " \0 \0 \0 \0", &ctx) == READSTAT_OK);
-    assert(state.calls == 1);
+    assert(state.calls == 1 && converter_calls == before);
+    assert(scratch[0] == 'X'); /* No conversion or scratch write for skipped cells. */
     assert(sas7bdat_handle_data_value(&variable, &col, "  code  ", &ctx) == READSTAT_OK);
     assert(state.calls == 2 && strcmp(state.text, "  code") == 0);
+    assert(converter_calls == before + (converter ? 1 : 0));
     assert(sas7bdat_handle_data_value(&variable, &col, ".       ", &ctx) == READSTAT_OK);
     assert(state.calls == 3 && strcmp(state.text, ".") == 0);
 
-    /* Suppression must not hide a conversion error. */
+    /* Nonzero trimmed input must still convert and notify, even if the
+     * converted C string begins with NUL. Suppression uses the input length. */
+    before = converter_calls;
+    assert(sas7bdat_handle_data_value(&variable, &col, "\0A      ", &ctx) == READSTAT_OK);
+    assert(state.calls == 4 && strcmp(state.text, "") == 0);
+    assert(converter_calls == before + (converter ? 1 : 0));
+
+    /* Suppression must not hide a destination-size or conversion error. */
+    ctx.scratch_buffer_len = 0;
+    assert(sas7bdat_handle_data_value(&variable, &col, "        ", &ctx) ==
+            READSTAT_ERROR_CONVERT_LONG_STRING);
+    assert(state.calls == 4);
     ctx.scratch_buffer_len = 1;
     assert(sas7bdat_handle_data_value(&variable, &col, "A       ", &ctx) ==
             READSTAT_ERROR_CONVERT_LONG_STRING);
-    assert(state.calls == 3);
+    assert(state.calls == 4);
     ctx.scratch_buffer_len = sizeof(scratch);
 
     /* Even with the opt-in flag, zero-valued numeric cells still notify. */
     col.type = variable.type = READSTAT_TYPE_DOUBLE;
     char zero[8] = {0};
     assert(sas7bdat_handle_data_value(&variable, &col, zero, &ctx) == READSTAT_OK);
-    assert(state.calls == 4 && state.type == READSTAT_TYPE_DOUBLE && state.number == 0);
+    assert(state.calls == 5 && state.type == READSTAT_TYPE_DOUBLE && state.number == 0);
 }
 
 int main(void) {

@@ -233,7 +233,7 @@ typedef struct readstat_variable_s {
     int                     decimals;
     int                     skip;
     int                     index_after_skipping;
-    /* Local SAS reader opt-in: omit callbacks whose converted string is empty.
+    /* Local SAS reader opt-in: omit callbacks when trimmed input length is zero.
      * The consumer must reconstruct these cells and retain a row-end callback. */
     int                     skip_empty_string;
 } readstat_variable_t;

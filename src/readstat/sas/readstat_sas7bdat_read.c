@@ -477,9 +477,14 @@ static readstat_error_t sas7bdat_handle_data_value(readstat_variable_t *variable
     value.type = col_info->type;
 
     if (col_info->type == READSTAT_TYPE_STRING) {
-        retval = readstat_convert(ctx->scratch_buffer, ctx->scratch_buffer_len,
-                col_data, col_info->width, ctx->converter);
-        if (retval != READSTAT_OK) {
+        int status = readstat_convert_sas_cell(ctx->scratch_buffer, ctx->scratch_buffer_len,
+                col_data, col_info->width, ctx->converter, variable->skip_empty_string);
+        if (status != READSTAT_OK) {
+            /* The converter already determined the trimmed input was empty.
+             * Only opt-in cells can return this status; do not inspect output. */
+            if (status == READSTAT_CONVERT_SKIPPED_EMPTY)
+                return READSTAT_OK;
+            retval = (readstat_error_t)status;
             if (ctx->handle.error) {
                 snprintf(ctx->error_buf, sizeof(ctx->error_buf),
                         "ReadStat: Error converting string (row=%u, col=%u) to specified encoding: %.*s",
@@ -488,12 +493,6 @@ static readstat_error_t sas7bdat_handle_data_value(readstat_variable_t *variable
             }
             goto cleanup;
         }
-
-        /* Only consumers explicitly opting in can reconstruct omitted cells.
-         * Check the converted value after validation, matching the existing
-         * NUL-terminated string contract. Numeric values are unaffected. */
-        if (variable->skip_empty_string && ctx->scratch_buffer[0] == '\0')
-            return READSTAT_OK;
 
         value.v.string_value = ctx->scratch_buffer;
     } else if (col_info->type == READSTAT_TYPE_DOUBLE) {
