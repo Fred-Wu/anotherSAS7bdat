@@ -49,6 +49,22 @@ jobs:
           stopifnot(requireNamespace("arrow", quietly = TRUE))
           stopifnot(utils::packageVersion("arrow") >= "18.1.0")
           stopifnot(arrow::arrow_with_parquet())
+      - name: Compare SAS decoding with PR base
+        if: github.event_name == 'pull_request' && matrix.os == 'ubuntu-latest' && matrix.r == 'release'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          mkdir -p "$tmp/base-src" "$tmp/base-lib" "$tmp/head-lib" "$tmp/fixtures"
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          git archive "$BASE_SHA" | tar -x -C "$tmp/base-src"
+          R CMD INSTALL --preclean --clean --library="$tmp/base-lib" "$tmp/base-src"
+          R CMD INSTALL --preclean --clean --library="$tmp/head-lib" .
+          Rscript tools/ci/compare-reader.R base "$tmp/base-lib" "$tmp/fixtures"
+          Rscript tools/ci/compare-reader.R head "$tmp/head-lib" "$tmp/fixtures"
       - uses: r-lib/actions/check-r-package@v2
         with:
           args: 'c("--no-manual", "--as-cran")'

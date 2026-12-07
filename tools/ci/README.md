@@ -28,6 +28,15 @@ image uses stable Debian rather than testing, compiler patch versions can differ
 and GitHub no longer supplies the macOS 13 runners used by several CRAN flavors.
 Linux jobs print their OS, R, compiler configuration, and Arrow capabilities.
 
+The Ubuntu release pull-request job also builds the PR base and candidate in
+separate temporary libraries. It compares the same SAS files (all three
+bundled codecs, mixed-density Unicode, all missing tags, legacy encoding
+and conversion failures) through the existing chunk and callback readers,
+and uses the base's single-chunk result as the new full-read oracle.
+The comparison includes metadata, exact numeric bytes, character encodings,
+row boundaries, early termination and Parquet output. It is a correctness
+check, not a benchmark.
+
 ## Dependency bounds
 
 | Dependency | Minimum | Reason |
