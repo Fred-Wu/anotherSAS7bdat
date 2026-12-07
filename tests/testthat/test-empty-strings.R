@@ -63,7 +63,7 @@ sparse_empty_fixture <- function(path) {
                       id = as.double(seq_len(n)), tail = rep("   ", n),
                       stringsAsFactors = FALSE)
   input$text[c(3L, 255L, 259L, 299L, 301L, 605L)] <-
-    c("J189", "  code", ".", "I10", "hello", "last")
+    c("J189", "  code", ".", "caf\u00e9", "hello", "last")
   input$id[c(17L, 256L)] <- NA_real_
   suppressWarnings(haven::write_sas(input, path))
   input$blank[] <- input$tail[] <- ""
@@ -123,4 +123,35 @@ test_that("Parquet preserves omitted character cells across batches and selectio
   expect_identical(plain_values(actual), plain_values(expected[cols]))
   expect_false(anyNA(actual$blank))
   expect_false(anyNA(actual$tail))
+})
+
+test_that("Arrow text offsets are rebased across partial and combined slices", {
+  skip_if_not_installed("haven", "2.5.5")
+  skip_if_not_installed("arrow", "18.1.0")
+  path <- tempfile(fileext = ".sas7bdat")
+  on.exit(unlink(path))
+  expected <- sparse_empty_fixture(path)
+  cols <- c("tail", "id", "text", "blank")
+  reader <- sas7bdat_open(path, chunk_rows = 250L, columns = cols, dates = FALSE)
+  on.exit(sas7bdat_close(reader), add = TRUE)
+  tags <- rep("", length(cols))
+  start <- 1L
+  for (n in c(250L, 7L, 350L, 50L)) {
+    exported <- anotherSAS7bdat:::native_arrow_next(reader$ptr, n, FALSE, tags)
+    batch <- arrow::RecordBatch$import_from_c(exported$array, exported$schema)
+    actual <- as.data.frame(batch)
+    end <- min(start + n - 1L, nrow(expected))
+    expect_identical(plain_values(actual), plain_values(expected[start:end, cols]))
+    expect_false(anyNA(actual$text))
+    expect_false(anyNA(actual$blank))
+    expect_false(anyNA(actual$tail))
+    start <- end + 1L
+    # Complete the prefetched batches before varying the request size. The
+    # 350-row delivery spans a partial batch and the next batch, both with
+    # non-empty payloads; the final delivery has only trailing empty strings.
+    if (n == 250L)
+      expect_equal(wait_for_decoded(reader, nrow(expected))$rows_decoded, nrow(expected))
+  }
+  expect_null(anotherSAS7bdat:::native_arrow_next(reader$ptr, 1L, FALSE, tags))
+  expect_equal(sas7bdat_info(reader)$rows_delivered, nrow(expected))
 })

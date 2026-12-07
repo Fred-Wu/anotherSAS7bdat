@@ -477,10 +477,10 @@ private:
             Values& values = self->current->columns[out];
             if (self->columns[out].string) {
                 const char* text = readstat_string_value(value);
-                const size_t length = text && *text ? std::strlen(text) : 0;
+                if (!text) text = "";
+                const size_t length = std::strlen(text);
                 values.fill_empty(self->current->rows);
-                if (length)
-                    values.text.insert(values.text.end(), text, text + length);
+                values.text.insert(values.text.end(), text, text + length);
                 values.offsets.push_back(values.text.size());
                 self->current->bytes += length;
             } else {
@@ -689,6 +689,23 @@ sas_arrow::Owner<ArrowArray> arrow_column(Reader& reader, const Delivery& delive
     int dest = 0;
     for (const auto& slice : delivery.slices) {
         const auto& values = slice.batch->columns[index];
+        if (col.string && !tags) {
+            // Copy the contiguous payload once per slice and rebase its offsets.
+            // Empty slices need no payload copy, including zero-sized arenas.
+            const size_t first = values.offsets[slice.begin];
+            const size_t last = values.offsets[slice.end];
+            const size_t base = storage.text.size();
+            if (last != first) {
+                reader.check_interrupt();
+                storage.text.insert(storage.text.end(), values.text.data() + first,
+                                    values.text.data() + last);
+            }
+            for (int j = slice.begin; j < slice.end; ++j, ++dest) {
+                if (dest % 16384 == 0) reader.check_interrupt();
+                storage.offsets.push_back(static_cast<int32_t>(base + (values.offsets[j + 1] - first)));
+            }
+            continue;
+        }
         for (int j = slice.begin; j < slice.end; ++j, ++dest) {
             if (dest % 16384 == 0) reader.check_interrupt();
             if (tags) {
@@ -700,13 +717,6 @@ sas_arrow::Owner<ArrowArray> arrow_column(Reader& reader, const Delivery& delive
                     storage.text.push_back(static_cast<char>(tag));
                     sas_arrow::valid(storage, dest);
                 } else ++result->null_count;
-                storage.offsets.push_back(static_cast<int32_t>(storage.text.size()));
-            } else if (col.string) {
-                const auto begin = values.offsets[j];
-                const auto end = values.offsets[j + 1];
-                if (end != begin)
-                    storage.text.insert(storage.text.end(), values.text.data() + begin,
-                                        values.text.data() + end);
                 storage.offsets.push_back(static_cast<int32_t>(storage.text.size()));
             } else {
                 const double value = values.numbers[j];
@@ -780,13 +790,15 @@ SEXP native_next(SEXP ptr, int n, bool dates) {
             int dest = 0;
             for (const auto& slice : delivery.slices) {
                 const Values& values = slice.batch->columns[i];
+                // The length-delimited R API also accepts zero-length strings.
+                // Use a valid base even for an entirely empty text arena.
+                const char* text = values.text.empty() ? "" : values.text.data();
                 for (int j = slice.begin; j < slice.end; ++j, ++dest) {
                     if (dest % 16384 == 0) reader.check_interrupt();
                     size_t begin = values.offsets[j];
                     size_t length = values.offsets[j + 1] - begin;
                     if (length > INT_MAX) Rcpp::stop("SAS string exceeds R's string length limit.");
-                    const char* text = length ? values.text.data() + begin : "";
-                    SET_STRING_ELT(x, dest, Rf_mkCharLenCE(text,
+                    SET_STRING_ELT(x, dest, Rf_mkCharLenCE(text + begin,
                         static_cast<int>(length), CE_UTF8));
                 }
             }

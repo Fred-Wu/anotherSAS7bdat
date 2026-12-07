@@ -7,8 +7,9 @@
   SAS-to-R and SAS-to-Parquet reads. Use the existing zero-trimmed-length
   decision to skip redundant value callbacks except for the last selected
   column; reconstruct empty offsets in bulk without storing per-cell
-  terminators. Numeric missing values and
-  chunk-size accounting retain their existing behavior.
+  terminators, and copy contiguous Arrow text payloads once per slice.
+  Numeric missing values and chunk-size accounting retain their existing
+  behavior.
 
 # anotherSAS7bdat 0.1.0
 
