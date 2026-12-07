@@ -572,6 +572,12 @@ private:
                 if (!detail.empty()) message += ": " + detail;
                 throw std::runtime_error(message);
             }
+            // ReadStat validates its own parsed row count. Independently
+            // verify that the adapter reconstructed one complete output row
+            // per declared observation for every consumer, not only read_all.
+            // Intentional partial reads cancel the worker and skip this check.
+            if (!cancelled.load() && decoded.load() != static_cast<uint64_t>(total_rows))
+                throw std::runtime_error("SAS decoded row count does not match the declared row count.");
             if (!cancelled.load() && current && current->rows > 0) finish_batch();
         } catch (...) { error.capture(); }
         close_cb(this); // Also covers unexpected native exceptions.

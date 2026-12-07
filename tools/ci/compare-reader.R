@@ -59,8 +59,8 @@ if (base) {
 snapshot <- function(frame) {
   if (is.null(frame)) return(NULL)
   list(frame = frame, bytes = lapply(frame, function(col)
-    if (is.numeric(col)) writeBin(as.numeric(col), raw(), size = 8L,
-                                  endian = "little") else NULL),
+    if (typeof(col) == "double") writeBin(as.vector(unclass(col)), raw(),
+                                           size = 8L, endian = "little") else NULL),
     encodings = lapply(frame, function(col)
       if (is.character(col)) Encoding(col) else NULL))
 }

@@ -40,7 +40,9 @@ mapping. This also preserves row completion if decoded names collide. The intern
 status directly from the existing zero-trimmed-length branch, after
 destination-size validation. There is no separate post-conversion empty
 string check on populated cells. The final column still signals row
-completion. The adapter reconstructs omitted values as empty strings using
+completion. After a successful, uncancelled parse the adapter independently
+checks its reconstructed row count against ReadStat's declared live row
+count for every consumer. The adapter reconstructs omitted values as empty strings using
 repeated offsets or implicit empty positions in sparse native R batches.
 Numeric values, including tagged missing values, and
 default ReadStat callback behavior are unchanged. The converter supplies the

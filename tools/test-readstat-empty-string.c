@@ -223,7 +223,7 @@ static void check_unicode_and_errors(void) {
     assert(reference != (iconv_t)-1 && candidate != (iconv_t)-1);
     compare_cell(reference, candidate, "\x1b$B$\"", 5, 128, 1, READSTAT_OK);
     compare_cell(reference, candidate, "   ", 3, 128, 1, READSTAT_OK);
-    compare_cell(reference, candidate, "$", 2, 128, 1, READSTAT_OK);
+    compare_cell(reference, candidate, "\x24\x24", 2, 128, 1, READSTAT_OK);
     compare_cell(reference, candidate, "", 0, 128, 0, READSTAT_OK);
     compare_cell(reference, candidate, "\x1b(B" "ASCII", 8, 128, 1, READSTAT_OK);
     assert(iconv_close(reference) == 0);
