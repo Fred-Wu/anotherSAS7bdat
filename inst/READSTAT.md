@@ -40,7 +40,11 @@ destination-size validation. There is no separate post-conversion empty
 string check on populated cells. The final column still signals row
 completion. The adapter reconstructs omitted values as empty strings using
 repeated offsets. Numeric values, including tagged missing values, and
-default ReadStat callback behavior are unchanged.
+default ReadStat callback behavior are unchanged. The converter supplies the
+converted C-string length to the SAS value callback, retaining the original
+first-NUL semantics through a bounded check. The adapter no longer calls
+strlen on each converted value. The parser reuses scratch capacity between
+rows, growing only when necessary and retaining ownership on failure.
 
 The C++ adapter calls native libiconv entry points on its worker thread, never
 the R API wrappers Riconv_open/Riconv/Riconv_close. On Windows the raw libiconv

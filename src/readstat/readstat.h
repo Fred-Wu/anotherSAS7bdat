@@ -236,6 +236,8 @@ typedef struct readstat_variable_s {
     /* Local SAS reader opt-in: omit callbacks when trimmed input length is zero.
      * The consumer must reconstruct these cells and retain a row-end callback. */
     int                     skip_empty_string;
+    /* Local SAS reader: converted C-string length, valid during its callback. */
+    size_t                  value_string_length;
 } readstat_variable_t;
 
 typedef struct readstat_schema_entry_s {

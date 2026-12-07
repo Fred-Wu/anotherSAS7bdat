@@ -11,6 +11,8 @@
   R character-vector construction leaves preinitialized empty strings
   untouched and bypasses entirely empty slices. Numeric missing values
   and chunk-size accounting retain their existing behavior.
+* Reuse ReadStat scratch capacity across observations and pass converted
+  string lengths to the adapter instead of recomputing them there.
 
 # anotherSAS7bdat 0.1.0
 

@@ -477,8 +477,8 @@ private:
             Values& values = self->current->columns[out];
             if (self->columns[out].string) {
                 const char* text = readstat_string_value(value);
+                const size_t length = text ? variable->value_string_length : 0;
                 if (!text) text = "";
-                const size_t length = std::strlen(text);
                 values.fill_empty(self->current->rows);
                 values.text.insert(values.text.end(), text, text + length);
                 values.offsets.push_back(values.text.size());

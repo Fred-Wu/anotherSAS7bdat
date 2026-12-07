@@ -478,7 +478,8 @@ static readstat_error_t sas7bdat_handle_data_value(readstat_variable_t *variable
 
     if (col_info->type == READSTAT_TYPE_STRING) {
         int status = readstat_convert_sas_cell(ctx->scratch_buffer, ctx->scratch_buffer_len,
-                col_data, col_info->width, ctx->converter, variable->skip_empty_string);
+                col_data, col_info->width, ctx->converter, variable->skip_empty_string,
+                &variable->value_string_length);
         if (status != READSTAT_OK) {
             /* The converter already determined the trimmed input was empty.
              * Only opt-in cells can return this status; do not inspect output. */
@@ -536,6 +537,23 @@ cleanup:
     return retval;
 }
 
+/* Scratch contents are ephemeral. Allocate only when capacity must grow,
+ * preserving the old buffer for cleanup if allocation fails. */
+static readstat_error_t sas7bdat_reserve_scratch(sas7bdat_ctx_t *ctx) {
+    if (ctx->max_col_width > (SIZE_MAX - 1) / 4)
+        return READSTAT_ERROR_MALLOC;
+    size_t needed = 4 * ctx->max_col_width + 1;
+    if (ctx->scratch_buffer && ctx->scratch_buffer_len >= needed)
+        return READSTAT_OK;
+    char *buffer = readstat_malloc(needed);
+    if (!buffer)
+        return READSTAT_ERROR_MALLOC;
+    free(ctx->scratch_buffer);
+    ctx->scratch_buffer = buffer;
+    ctx->scratch_buffer_len = needed;
+    return READSTAT_OK;
+}
+
 static readstat_error_t sas7bdat_parse_single_row(const char *data, sas7bdat_ctx_t *ctx) {
     if (ctx->parsed_row_count == ctx->row_limit)
         return READSTAT_OK;
@@ -547,12 +565,8 @@ static readstat_error_t sas7bdat_parse_single_row(const char *data, sas7bdat_ctx
     readstat_error_t retval = READSTAT_OK;
     int j;
     if (ctx->handle.value) {
-        ctx->scratch_buffer_len = 4*ctx->max_col_width+1;
-        ctx->scratch_buffer = readstat_realloc(ctx->scratch_buffer, ctx->scratch_buffer_len);
-        if (ctx->scratch_buffer == NULL) {
-            retval = READSTAT_ERROR_MALLOC;
+        if ((retval = sas7bdat_reserve_scratch(ctx)) != READSTAT_OK)
             goto cleanup;
-        }
 
         for (j=0; j<ctx->column_count; j++) {
             col_info_t *col_info = &ctx->col_info[j];

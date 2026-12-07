@@ -63,6 +63,30 @@ static void *tracked_realloc(void *ptr, size_t size) {
 #undef readstat_calloc
 #undef readstat_malloc
 
+static void check_scratch_reuse(void) {
+    sas7bdat_ctx_t ctx = {0};
+    ctx.max_col_width = 8;
+    assert(sas7bdat_reserve_scratch(&ctx) == READSTAT_OK);
+    assert(ctx.scratch_buffer_len == 33);
+    char *original = ctx.scratch_buffer;
+    int before = allocation_count;
+    for (int i = 0; i < 100; ++i)
+        assert(sas7bdat_reserve_scratch(&ctx) == READSTAT_OK);
+    assert(allocation_count == before && ctx.scratch_buffer == original);
+    ctx.max_col_width = 16;
+    fail_at = allocation_count + 1;
+    assert(sas7bdat_reserve_scratch(&ctx) == READSTAT_ERROR_MALLOC);
+    assert(ctx.scratch_buffer == original && ctx.scratch_buffer_len == 33);
+    fail_at = 0;
+    assert(sas7bdat_reserve_scratch(&ctx) == READSTAT_OK);
+    assert(ctx.scratch_buffer_len == 65);
+    original = ctx.scratch_buffer;
+    ctx.max_col_width = MAX_MALLOC_SIZE;
+    assert(sas7bdat_reserve_scratch(&ctx) == READSTAT_ERROR_MALLOC);
+    assert(ctx.scratch_buffer == original && ctx.scratch_buffer_len == 65);
+    tracked_free(ctx.scratch_buffer);
+}
+
 static void check_allocator_limit_contract(void) {
     void *ptr = test_readstat_malloc(1);
     int slot = tracked_index(ptr);
@@ -149,6 +173,7 @@ static void check_case(int existing, int failure, int retry) {
 
 int main(void) {
     check_allocator_limit_contract();
+    check_scratch_reuse();
     check_array_limit();
     for (int existing = 0; existing <= 2; existing++)
         for (int failure = 0; failure <= 3; failure++)

@@ -66,12 +66,12 @@ typedef struct {
 static int count_value(int row, readstat_variable_t *variable,
         readstat_value_t value, void *user_ctx) {
     callback_state_t *state = user_ctx;
-    (void)variable;
     assert(row == 3);
     ++state->calls;
     state->type = value.type;
     if (value.type == READSTAT_TYPE_STRING) {
-        assert(strlen(value.v.string_value) < sizeof(state->text));
+        assert(variable->value_string_length == strlen(value.v.string_value));
+        assert(variable->value_string_length < sizeof(state->text));
         strcpy(state->text, value.v.string_value);
     } else {
         state->number = value.v.double_value;
