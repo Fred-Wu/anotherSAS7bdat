@@ -4,6 +4,7 @@
 #' function on every chunk automatically, or use `sas7bdat_open()` and
 #' `sas7bdat_read_chunk()` to request data frames yourself. Inspect the reader
 #' with `sas7bdat_info()` and close it with `sas7bdat_close()` when finished.
+#' Use `sas7bdat_read_all()` to construct one complete data frame directly.
 #'
 #' @param path A character string specifying the path to a local `.sas7bdat` file.
 #' @param callback A function whose first argument receives each chunk as a data frame.
@@ -34,6 +35,8 @@
 #'   and `completed` indicates whether reading reached the end of the file.
 #'   An empty file calls the callback zero times and returns a completed
 #'   summary with zero rows.
+#' * `sas7bdat_read_all()` returns a data frame with all selected observations,
+#'   including the selected columns when the file has zero rows.
 #' * `sas7bdat_open()` returns a `sas7bdat_reader` that remembers the reading
 #'   position in the open file.
 #' * `sas7bdat_read_chunk()` returns a data frame, or `NULL` when no rows remain.
@@ -52,6 +55,7 @@
 #' @section Closing and stopping:
 #' `sas7bdat_read()` closes its reader automatically at the end, on an error or
 #' interruption, or when the callback returns exactly `FALSE`.
+#' `sas7bdat_read_all()` also closes its reader automatically on success or error.
 #'
 #' When using `sas7bdat_open()`, call `sas7bdat_close()` when finished. Inside
 #' a function, use `on.exit(sas7bdat_close(reader), add = TRUE)` for cleanup even
@@ -153,12 +157,14 @@
 #'   Files exceeding 2,147,483,647
 #'   physical observations are rejected in this version, before counter overflow.
 #'
-#'   To retain the entire dataset, you must explicitly save the chunks and
-#'   combine them, as shown below. The entire decoded dataset
-#'   and temporary copies must then fit in memory.
-#'   For faster binding of many chunks, use `data.table::rbindlist()` from the
-#'   optional data.table package in place of `do.call(rbind, chunks)`.
-#'   It returns a `data.table`, which also inherits from `data.frame`.
+#'   To retain the entire dataset without allocating intermediate R data
+#'   frames, use `sas7bdat_read_all()`. It preallocates ordinary R columns
+#'   using the declared live observation count, fills them from native batches,
+#'   and checks the row count and parser completion before returning.
+#'   The entire decoded dataset must fit in R memory. The row and byte
+#'   targets limit native batches, not the final data frame.
+#'   The callback and manual reader interfaces remain suitable for processing
+#'   or retaining only selected chunks.
 #'
 #' @section Example files:
 #' The package includes three files generated with SAS 9.4:
@@ -173,6 +179,11 @@
 #' SAS is not needed to read the bundled files.
 #' @export
 #' @examples
+#' # Read directly into a complete data frame.
+#' path <- system.file("examples", "example_uncompressed.sas7bdat",
+#'                     package = "anotherSAS7bdat")
+#' sas_data <- sas7bdat_read_all(path, chunk_rows = 25)
+#'
 #' # Read the entire file into sas_data using a callback.
 #' path <- system.file("examples", "example_uncompressed.sas7bdat",
 #'                     package = "anotherSAS7bdat")
@@ -238,6 +249,16 @@ sas7bdat_read <- function(path, callback, chunk_rows = 100000L,
     if (!keep_going) break
   }
   invisible(list(rows = rows, chunks = chunks, completed = completed))
+}
+
+#' @rdname sas7bdat_read
+#' @export
+sas7bdat_read_all <- function(path, chunk_rows = 100000L,
+                             chunk_bytes = NULL, columns = NULL,
+                             encoding = NULL, dates = TRUE) {
+  reader <- sas7bdat_open(path, chunk_rows, chunk_bytes, columns, encoding, dates)
+  on.exit(sas7bdat_close(reader), add = TRUE)
+  native_read_all(reader$ptr, reader$chunk_rows, reader$dates)
 }
 
 #' @rdname sas7bdat_read

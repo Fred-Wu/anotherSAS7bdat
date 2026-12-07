@@ -55,21 +55,6 @@ test_that("Parquet preserves converted text and empty strings, not nulls", {
   }
 })
 
-# Gaps before, between and after populated cells, including a gap crossing
-# the 256-row sampling boundary and an entirely blank last selected column.
-sparse_empty_fixture <- function(path) {
-  n <- 610L
-  input <- data.frame(blank = rep("   ", n), text = rep("", n),
-                      id = as.double(seq_len(n)), tail = rep("   ", n),
-                      stringsAsFactors = FALSE)
-  input$text[c(3L, 255L, 259L, 299L, 301L, 605L)] <-
-    c("J189", "  code", ".", "caf\u00e9", "hello", "last")
-  input$id[c(17L, 256L)] <- NA_real_
-  suppressWarnings(haven::write_sas(input, path))
-  input$blank[] <- input$tail[] <- ""
-  input
-}
-
 test_that("omitted callbacks preserve gaps, source order and the row-end marker", {
   skip_if_not_installed("haven", "2.5.5")
   path <- tempfile(fileext = ".sas7bdat")

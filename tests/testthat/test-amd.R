@@ -202,6 +202,7 @@ test_that("fallback preserves deleted-row accounting", {
     for (name in names(expected)) attributes(expected[[name]]) <- attributes(original[[name]])
     rownames(expected) <- NULL
     expect_identical(collect_chunks(path)$data, expected)
+    expect_identical(sas7bdat_read_all(path, chunk_rows = 17L), expected)
     unlink(path)
   }
 })

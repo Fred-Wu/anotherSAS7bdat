@@ -9,6 +9,10 @@ native_next <- function(ptr, n, dates) {
     .Call(`_anotherSAS7bdat_native_next`, ptr, n, dates)
 }
 
+native_read_all <- function(ptr, n, dates) {
+    .Call(`_anotherSAS7bdat_native_read_all`, ptr, n, dates)
+}
+
 native_arrow_schema <- function(ptr, dates, tags) {
     .Call(`_anotherSAS7bdat_native_arrow_schema`, ptr, dates, tags)
 }

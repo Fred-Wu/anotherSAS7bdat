@@ -798,6 +798,79 @@ void write_character_slice(Reader& reader, SEXP x, const Values& values,
     }
 }
 
+// Allocate ordinary R columns. Character vectors are initialised to "", and
+// numeric vectors are fully populated before a result can be returned.
+Rcpp::RObject allocate_r_column(const Column& col, int rows, bool dates) {
+    Rcpp::RObject output;
+    if (col.string) output = Rcpp::CharacterVector(Rcpp::no_init(rows));
+    else output = Rcpp::NumericVector(Rcpp::no_init(rows));
+    const DateKind kind = dates ? col.date_kind : DateKind::Numeric;
+    if (kind == DateKind::Time) {
+        output.attr("units") = "secs";
+        output.attr("class") = Rcpp::CharacterVector::create("hms", "difftime");
+        if (!col.format.empty()) output.attr("format.sas") = utf8(col.format);
+        if (!col.label.empty()) output.attr("label") = utf8(col.label);
+    } else {
+        if (!col.label.empty()) output.attr("label") = utf8(col.label);
+        if (!col.format.empty()) output.attr("format.sas") = utf8(col.format);
+        if (kind == DateKind::Date) output.attr("class") = "Date";
+        else if (kind == DateKind::Datetime) {
+            output.attr("class") = Rcpp::CharacterVector::create("POSIXct", "POSIXt");
+            output.attr("tzone") = "UTC";
+        }
+    }
+    return output;
+}
+
+void write_r_column(Reader& reader, SEXP x, size_t i, bool dates,
+                    const Delivery& delivery, int dest) {
+    const auto& col = reader.columns[i];
+    if (col.string) {
+        // Rf_allocVector(STRSXP, ...) initialises every element to
+        // R_BlankString, even with Rcpp::no_init().
+        for (const auto& slice : delivery.slices) {
+            write_character_slice(reader, x, slice.batch->columns[i],
+                slice.begin, slice.end, dest);
+            dest += slice.end - slice.begin;
+        }
+    } else {
+        const DateKind kind = dates ? col.date_kind : DateKind::Numeric;
+        const bool adjust = kind == DateKind::Date || kind == DateKind::Datetime;
+        const double epoch_offset = kind == DateKind::Date ? 3653.0 : 3653.0 * 86400.0;
+        double* target = REAL(x);
+        for (const auto& slice : delivery.slices) {
+            const auto& numbers = slice.batch->columns[i].numbers;
+            for (int j = slice.begin; j < slice.end;) {
+                reader.check_interrupt();
+                const int count = std::min(16384, slice.end - j);
+                std::memcpy(target + dest, numbers.data() + j, count * sizeof(double));
+                if (adjust) {
+                    for (int k = 0; k < count; ++k) {
+                        // Do not quiet signalling NA payloads during arithmetic.
+                        uint64_t bits;
+                        std::memcpy(&bits, numbers.data() + j + k, sizeof(bits));
+                        if ((bits & 0x7fffffffffffffffULL) <= 0x7ff0000000000000ULL)
+                            target[dest + k] = numbers[j + k] - epoch_offset;
+                    }
+                }
+                dest += count;
+                j += count;
+            }
+        }
+    }
+}
+
+void finish_r_frame(Reader& reader, Rcpp::List& result, int rows) {
+    Rcpp::CharacterVector names(reader.columns.size());
+    for (size_t i = 0; i < reader.columns.size(); ++i)
+        names[i] = utf8(reader.columns[i].name);
+    result.attr("names") = names;
+    result.attr("class") = "data.frame";
+    if (rows == 0) result.attr("row.names") = Rcpp::IntegerVector(0);
+    else result.attr("row.names") = Rcpp::IntegerVector::create(NA_INTEGER, -rows);
+    if (!reader.file_label.empty()) result.attr("label") = utf8(reader.file_label);
+}
+
 } // namespace
 
 // [[Rcpp::export]]
@@ -824,76 +897,55 @@ SEXP native_open(std::string path, std::vector<std::string> columns, std::string
 SEXP native_next(SEXP ptr, int n, bool dates) {
     if (n < 1) Rcpp::stop("Chunk row limit must be positive.");
     Reader& reader = get_reader(ptr);
-    Delivery delivery = reader.next(n, true);
+    const Delivery delivery = reader.next(n, true);
     if (delivery.rows == 0) return R_NilValue;
     Rcpp::List result(reader.columns.size());
-    Rcpp::CharacterVector names(reader.columns.size());
     for (size_t i = 0; i < reader.columns.size(); ++i) {
         reader.check_interrupt();
-        const Column& col = reader.columns[i];
-        const DateKind kind = dates ? col.date_kind : DateKind::Numeric;
-        names[i] = utf8(col.name);
-        Rcpp::RObject output;
-        if (col.string) {
-            // Rf_allocVector(STRSXP, ...) initializes every element to
-            // R_BlankString, even with Rcpp::no_init(). Leave empty cells alone.
-            Rcpp::CharacterVector x(Rcpp::no_init(delivery.rows));
-            int dest = 0;
-            for (const auto& slice : delivery.slices) {
-                write_character_slice(reader, x, slice.batch->columns[i],
-                    slice.begin, slice.end, dest);
-                dest += slice.end - slice.begin;
-            }
-            output = x;
-        } else {
-            Rcpp::NumericVector x(Rcpp::no_init(delivery.rows));
-            const bool adjust = kind == DateKind::Date || kind == DateKind::Datetime;
-            const double epoch_offset = kind == DateKind::Date ? 3653.0 : 3653.0 * 86400.0;
-            int dest = 0;
-            for (const auto& slice : delivery.slices) {
-                const auto& numbers = slice.batch->columns[i].numbers;
-                for (int j = slice.begin; j < slice.end;) {
-                    reader.check_interrupt();
-                    int count = std::min(16384, slice.end - j);
-                    std::memcpy(REAL(x) + dest, numbers.data() + j, count * sizeof(double));
-                    if (adjust) {
-                        for (int k = 0; k < count; ++k) {
-                            // Classify IEEE-754 NaNs using integer bits. A
-                            // floating-point conditional can be optimized into
-                            // arithmetic that quiets signalling NAs on macOS.
-                            uint64_t bits;
-                            std::memcpy(&bits, numbers.data() + j + k, sizeof(bits));
-                            if ((bits & 0x7fffffffffffffffULL) <= 0x7ff0000000000000ULL)
-                                REAL(x)[dest + k] = numbers[j + k] - epoch_offset;
-                        }
-                    }
-                    dest += count;
-                    j += count;
-                }
-            }
-            output = x;
-        }
-        if (kind == DateKind::Time) {
-            output.attr("units") = "secs";
-            output.attr("class") = Rcpp::CharacterVector::create("hms", "difftime");
-            if (!col.format.empty()) output.attr("format.sas") = utf8(col.format);
-            if (!col.label.empty()) output.attr("label") = utf8(col.label);
-        } else {
-            if (!col.label.empty()) output.attr("label") = utf8(col.label);
-            if (!col.format.empty()) output.attr("format.sas") = utf8(col.format);
-            if (kind == DateKind::Date) output.attr("class") = "Date";
-            else if (kind == DateKind::Datetime) {
-                output.attr("class") = Rcpp::CharacterVector::create("POSIXct", "POSIXt");
-                output.attr("tzone") = "UTC";
-            }
-        }
-        result[i] = output;
+        Rcpp::RObject column = allocate_r_column(reader.columns[i], delivery.rows, dates);
+        write_r_column(reader, column, i, dates, delivery, 0);
+        result[i] = column;
     }
-    result.attr("names") = names;
-    result.attr("class") = "data.frame";
-    result.attr("row.names") = Rcpp::IntegerVector::create(NA_INTEGER, -delivery.rows);
-    if (!reader.file_label.empty()) result.attr("label") = utf8(reader.file_label);
+    finish_r_frame(reader, result, delivery.rows);
     reader.consume(delivery.rows);
+    return result;
+}
+
+// [[Rcpp::export]]
+SEXP native_read_all(SEXP ptr, int n, bool dates) {
+    if (n < 1) Rcpp::stop("Chunk row limit must be positive.");
+    Reader& reader = get_reader(ptr);
+    if (reader.closed || reader.delivered != 0)
+        Rcpp::stop("Full-dataset reading requires a newly opened reader.");
+    if (reader.total_rows < 0 || reader.total_rows > INT_MAX)
+        Rcpp::stop("SAS observation count exceeds the supported row limit.");
+    const int total = static_cast<int>(reader.total_rows);
+    Rcpp::List result(reader.columns.size());
+    // Allocate each final vector only once. The worker still observes the
+    // normal row and byte limits; no full-sized native batch is requested.
+    for (size_t i = 0; i < reader.columns.size(); ++i) {
+        reader.check_interrupt();
+        result[i] = allocate_r_column(reader.columns[i], total, dates);
+    }
+    int written = 0;
+    // Continue to the parser's EOF even if the declared count is reached.
+    // Propagate later parser errors instead of returning a partial data frame.
+    for (;;) {
+        const Delivery delivery = reader.next(n, true);
+        if (!delivery.rows) break;
+        if (delivery.rows > total - written)
+            Rcpp::stop("SAS observation count does not match the declared row count.");
+        for (size_t i = 0; i < reader.columns.size(); ++i) {
+            reader.check_interrupt();
+            SEXP column = result[i];
+            write_r_column(reader, column, i, dates, delivery, written);
+        }
+        written += delivery.rows;
+        reader.consume(delivery.rows);
+    }
+    if (written != total)
+        Rcpp::stop("SAS observation count does not match the declared row count.");
+    finish_r_frame(reader, result, total);
     return result;
 }
 

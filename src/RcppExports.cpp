@@ -38,6 +38,19 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// native_read_all
+SEXP native_read_all(SEXP ptr, int n, bool dates);
+RcppExport SEXP _anotherSAS7bdat_native_read_all(SEXP ptrSEXP, SEXP nSEXP, SEXP datesSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type ptr(ptrSEXP);
+    Rcpp::traits::input_parameter< int >::type n(nSEXP);
+    Rcpp::traits::input_parameter< bool >::type dates(datesSEXP);
+    rcpp_result_gen = Rcpp::wrap(native_read_all(ptr, n, dates));
+    return rcpp_result_gen;
+END_RCPP
+}
 // native_arrow_schema
 SEXP native_arrow_schema(SEXP ptr, bool dates, std::vector<std::string> tags);
 RcppExport SEXP _anotherSAS7bdat_native_arrow_schema(SEXP ptrSEXP, SEXP datesSEXP, SEXP tagsSEXP) {
@@ -102,6 +115,7 @@ END_RCPP
 static const R_CallMethodDef CallEntries[] = {
     {"_anotherSAS7bdat_native_open", (DL_FUNC) &_anotherSAS7bdat_native_open, 5},
     {"_anotherSAS7bdat_native_next", (DL_FUNC) &_anotherSAS7bdat_native_next, 3},
+    {"_anotherSAS7bdat_native_read_all", (DL_FUNC) &_anotherSAS7bdat_native_read_all, 3},
     {"_anotherSAS7bdat_native_arrow_schema", (DL_FUNC) &_anotherSAS7bdat_native_arrow_schema, 3},
     {"_anotherSAS7bdat_native_arrow_next", (DL_FUNC) &_anotherSAS7bdat_native_arrow_next, 4},
     {"_anotherSAS7bdat_native_arrow_allocated_bytes", (DL_FUNC) &_anotherSAS7bdat_native_arrow_allocated_bytes, 2},

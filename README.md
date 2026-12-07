@@ -69,8 +69,18 @@ read the bundled files.
 
 ### Reading into R
 
-Both examples below read the entire file into `sas_data`, an R data frame.
-The complete dataset and temporary chunks must fit in memory.
+To read the entire file directly into an ordinary R data frame without
+constructing and combining intermediate R chunks, use:
+
+```r
+path <- system.file("examples", "example_uncompressed.sas7bdat",
+                    package = "anotherSAS7bdat")
+sas_data <- sas7bdat_read_all(path, chunk_rows = 100000L)
+```
+
+The native decoder still reads in bounded batches, but the complete R data
+frame must fit in memory. The callback and manual reader examples below
+illustrate the existing chunk-based interfaces and retain temporary chunks.
 
 For faster binding of many chunks, use
 [`data.table::rbindlist()`](https://rdatatable.gitlab.io/data.table/reference/rbindlist.html)

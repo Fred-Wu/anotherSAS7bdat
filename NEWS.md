@@ -1,5 +1,10 @@
 # Unreleased
 
+## Added
+
+* Added `sas7bdat_read_all()` to construct final R vectors directly from
+  bounded native batches without allocating or binding intermediate R chunks.
+
 ## Changed
 
 * Locally modified ReadStat to skip character encoding conversion for empty
