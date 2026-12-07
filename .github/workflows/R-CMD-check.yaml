@@ -36,6 +36,8 @@ jobs:
         run: Rscript tools/test-readstat-text-allocation.R
       - name: Check ReadStat empty-string conversion
         run: Rscript tools/test-readstat-empty-string.R
+      - name: Check sparse and dense native character buffers
+        run: Rscript tools/test-native-character-buffer.R
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           extra-packages: any::rcmdcheck

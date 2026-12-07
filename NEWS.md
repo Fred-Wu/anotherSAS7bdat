@@ -13,6 +13,10 @@
   and chunk-size accounting retain their existing behavior.
 * Reuse ReadStat scratch capacity across observations and pass converted
   string lengths to the adapter instead of recomputing them there.
+* For R reads, store only populated character positions and offsets in sparse
+  batches, falling back to dense offsets when more than half the sampled
+  rows are populated. Skip empty blocks in dense buffers and check interrupts
+  outside the individual string-construction loop.
 
 # anotherSAS7bdat 0.1.0
 

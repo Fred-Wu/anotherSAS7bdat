@@ -15,6 +15,7 @@
 #include <thread>
 #include <vector>
 #include "arrow-export.h"
+#include "character-buffer.h"
 
 extern "C" {
 #include "readstat/readstat.h"
@@ -36,18 +37,8 @@ struct Column {
     DateKind date_kind = DateKind::Numeric;
 };
 
-struct Values {
+struct Values : sas_reader::CharacterBuffer {
     std::vector<double> numbers;
-    // Length-delimited character payloads. Equal offsets represent empty cells.
-    std::vector<char> text;
-    std::vector<size_t> offsets;
-
-    // Omitted empty callbacks leave gaps. Reconstruct them in bulk using the
-    // existing batch row count, without storing row positions or NUL bytes.
-    void fill_empty(size_t rows) {
-        if (offsets.size() < rows + 1)
-            offsets.resize(rows + 1, text.size());
-    }
 };
 
 struct Batch {
@@ -57,16 +48,14 @@ struct Batch {
     std::vector<uint64_t> row_ends;
     explicit Batch(size_t n) : columns(n) {}
 
-    void reset(const std::vector<Column>& schema) {
+    void reset(const std::vector<Column>& schema, bool sparse_text) {
         rows = 0;
         bytes = 0;
         row_ends.clear();
         for (size_t i = 0; i < schema.size(); ++i) {
             auto& values = columns[i];
             if (schema[i].string) {
-                values.text.clear();
-                values.offsets.clear();
-                values.offsets.push_back(0);
+                values.reset(sparse_text);
             } else {
                 values.numbers.clear();
             }
@@ -79,7 +68,7 @@ struct Batch {
         for (size_t i = 0; i < schema.size(); ++i) {
             auto& values = columns[i];
             if (schema[i].string) {
-                values.offsets.reserve(capacity + 1);
+                values.reserve_offsets(capacity);
                 double width = sampled ? (text_per_row[i] - 1) * 1.25 :
                     std::min<size_t>(schema[i].width, 64);
                 values.text.reserve(static_cast<size_t>(std::ceil(capacity * width)));
@@ -171,10 +160,11 @@ public:
         if (!schema_ready) throw std::runtime_error("SAS metadata was not available.");
     }
 
-    Delivery next(int n) {
+    Delivery next(int n, bool sparse_text = false) {
         std::unique_lock<std::mutex> lock(mutex);
         if (closed) throw std::runtime_error("The SAS reader is closed.");
         requested_rows = n;
+        requested_sparse_text = sparse_text;
         requested = true;
         cv.notify_all();
         Delivery result;
@@ -255,6 +245,7 @@ private:
     std::condition_variable cv;
     bool schema_ready = false, requested = false, done = false;
     int requested_rows = 0;
+    bool requested_sparse_text = false;
     int expected_columns = 0, last_selected = -1;
     // Used only while ReadStat submits the schema; the final selected column
     // must retain its value callback even when its string is empty.
@@ -320,10 +311,9 @@ private:
             if (columns[i].string) {
                 auto& values = current->columns[i];
                 values.fill_empty(rows);
-                const auto& offsets = values.offsets;
                 // Retain the historical decoded-size estimate (including one
                 // logical terminator per cell), not the physical arena size.
-                sample_text_bytes[i] += offsets[rows] - offsets[batch_sample_rows] + added;
+                sample_text_bytes[i] += values.offset_at(rows) - values.offset_at(batch_sample_rows) + added;
                 text_per_row[i] = static_cast<double>(sample_text_bytes[i]) / (sample_rows + added);
             }
         }
@@ -333,8 +323,8 @@ private:
     }
 
     void finish_batch() {
-        // Complete trailing empty runs, including entirely empty columns,
-        // before the batch can be sampled, sliced or exposed to the consumer.
+        // Complete dense offsets before publication; sparse buffers already
+        // represent trailing empty rows implicitly.
         for (size_t i = 0; i < columns.size(); ++i)
             if (columns[i].string) current->columns[i].fill_empty(current->rows);
         if (sample_rows < sample_limit) {
@@ -365,13 +355,14 @@ private:
 
     void prepare_batch(std::unique_lock<std::mutex>& lock) {
         batch_rows = requested_rows;
+        const bool sparse_text = requested_sparse_text;
         if (!recycled.empty()) {
             current = std::move(recycled.back());
             recycled.pop_back();
         }
         lock.unlock();
         if (!current) current.reset(new Batch(columns.size()));
-        current->reset(columns);
+        current->reset(columns, sparse_text);
         batch_sample_rows = 0;
         reserve_current();
     }
@@ -479,9 +470,7 @@ private:
                 const char* text = readstat_string_value(value);
                 const size_t length = text ? variable->value_string_length : 0;
                 if (!text) text = "";
-                values.fill_empty(self->current->rows);
-                values.text.insert(values.text.end(), text, text + length);
-                values.offsets.push_back(values.text.size());
+                values.append(self->current->rows, text, length);
                 self->current->bytes += length;
             } else {
                 double number;
@@ -676,7 +665,7 @@ sas_arrow::Owner<ArrowArray> arrow_column(Reader& reader, const Delivery& delive
         if (!tags) {
             for (const auto& slice : delivery.slices) {
                 const auto& values = slice.batch->columns[index];
-                bytes += values.offsets[slice.end] - values.offsets[slice.begin];
+                bytes += values.offset_at(slice.end) - values.offset_at(slice.begin);
             }
         }
         if (bytes > INT_MAX) Rcpp::stop("A Parquet text batch exceeds 2 GiB; reduce chunk_rows.");
@@ -692,17 +681,30 @@ sas_arrow::Owner<ArrowArray> arrow_column(Reader& reader, const Delivery& delive
         if (col.string && !tags) {
             // Copy the contiguous payload once per slice and rebase its offsets.
             // Empty slices need no payload copy, including zero-sized arenas.
-            const size_t first = values.offsets[slice.begin];
-            const size_t last = values.offsets[slice.end];
+            const size_t first_index = values.index_at(slice.begin);
+            const size_t last_index = values.index_at(slice.end);
+            const size_t first = values.offsets[first_index];
+            const size_t last = values.offsets[last_index];
             const size_t base = storage.text.size();
             if (last != first) {
                 reader.check_interrupt();
                 storage.text.insert(storage.text.end(), values.text.data() + first,
                                     values.text.data() + last);
             }
-            for (int j = slice.begin; j < slice.end; ++j, ++dest) {
-                if (dest % 16384 == 0) reader.check_interrupt();
-                storage.offsets.push_back(static_cast<int32_t>(base + (values.offsets[j + 1] - first)));
+            if (values.sparse) {
+                // Normally Arrow requests dense batches. Also accept a sparse
+                // batch prefetched before a switch from the native R reader.
+                size_t k = first_index;
+                for (int j = slice.begin; j < slice.end; ++j, ++dest) {
+                    if (dest % 16384 == 0) reader.check_interrupt();
+                    if (k < last_index && values.positions[k] == j) ++k;
+                    storage.offsets.push_back(static_cast<int32_t>(base + (values.offsets[k] - first)));
+                }
+            } else {
+                for (int j = slice.begin; j < slice.end; ++j, ++dest) {
+                    if (dest % 16384 == 0) reader.check_interrupt();
+                    storage.offsets.push_back(static_cast<int32_t>(base + (values.offsets[j + 1] - first)));
+                }
             }
             continue;
         }
@@ -749,6 +751,53 @@ sas_arrow::Owner<ArrowArray> arrow_column(Reader& reader, const Delivery& delive
     return result;
 }
 
+// Materialise only populated cells into a fresh, blank-initialised R vector.
+// The same helper also writes a delivery into its final full-dataset vector.
+void write_character_slice(Reader& reader, SEXP x, const Values& values,
+                           int begin, int end, int dest) {
+    if (values.sparse) {
+        size_t first = values.index_at(begin);
+        const size_t last = values.index_at(end);
+        for (size_t k = first; k < last;) {
+            reader.check_interrupt();
+            const size_t stop = k + std::min<size_t>(16384, last - k);
+            for (; k < stop; ++k) {
+                const size_t length = values.offsets[k + 1] - values.offsets[k];
+                if (length > INT_MAX) Rcpp::stop("SAS string exceeds R's string length limit.");
+                SET_STRING_ELT(x, dest + (values.positions[k] - begin),
+                    Rf_mkCharLenCE(values.text.data() + values.offsets[k],
+                        static_cast<int>(length), CE_UTF8));
+            }
+        }
+        if (first == last) reader.check_interrupt();
+        return;
+    }
+    if (values.offsets[begin] == values.offsets[end]) {
+        reader.check_interrupt();
+        return;
+    }
+    const char* text = values.text.data();
+    // Interrupt checks once per 16K rows; skip entire blank 64-row blocks.
+    for (int j = begin; j < end;) {
+        reader.check_interrupt();
+        const int stop = j + std::min(16384, end - j);
+        while (j < stop) {
+            const int block_end = j + std::min(64, stop - j);
+            if (values.offsets[j] != values.offsets[block_end]) {
+                for (int row = j; row < block_end; ++row) {
+                    const size_t start = values.offsets[row];
+                    const size_t length = values.offsets[row + 1] - start;
+                    if (!length) continue;
+                    if (length > INT_MAX) Rcpp::stop("SAS string exceeds R's string length limit.");
+                    SET_STRING_ELT(x, dest + (row - begin),
+                        Rf_mkCharLenCE(text + start, static_cast<int>(length), CE_UTF8));
+                }
+            }
+            j = block_end;
+        }
+    }
+}
+
 } // namespace
 
 // [[Rcpp::export]]
@@ -775,7 +824,7 @@ SEXP native_open(std::string path, std::vector<std::string> columns, std::string
 SEXP native_next(SEXP ptr, int n, bool dates) {
     if (n < 1) Rcpp::stop("Chunk row limit must be positive.");
     Reader& reader = get_reader(ptr);
-    Delivery delivery = reader.next(n);
+    Delivery delivery = reader.next(n, true);
     if (delivery.rows == 0) return R_NilValue;
     Rcpp::List result(reader.columns.size());
     Rcpp::CharacterVector names(reader.columns.size());
@@ -791,23 +840,9 @@ SEXP native_next(SEXP ptr, int n, bool dates) {
             Rcpp::CharacterVector x(Rcpp::no_init(delivery.rows));
             int dest = 0;
             for (const auto& slice : delivery.slices) {
-                const Values& values = slice.batch->columns[i];
-                if (values.offsets[slice.begin] == values.offsets[slice.end]) {
-                    reader.check_interrupt();
-                    dest += slice.end - slice.begin;
-                    continue;
-                }
-                // A non-empty slice necessarily has a valid text arena.
-                const char* text = values.text.data();
-                for (int j = slice.begin; j < slice.end; ++j, ++dest) {
-                    if (dest % 16384 == 0) reader.check_interrupt();
-                    size_t begin = values.offsets[j];
-                    size_t length = values.offsets[j + 1] - begin;
-                    if (length == 0) continue;
-                    if (length > INT_MAX) Rcpp::stop("SAS string exceeds R's string length limit.");
-                    SET_STRING_ELT(x, dest, Rf_mkCharLenCE(text + begin,
-                        static_cast<int>(length), CE_UTF8));
-                }
+                write_character_slice(reader, x, slice.batch->columns[i],
+                    slice.begin, slice.end, dest);
+                dest += slice.end - slice.begin;
             }
             output = x;
         } else {

@@ -39,7 +39,8 @@ status directly from the existing zero-trimmed-length branch, after
 destination-size validation. There is no separate post-conversion empty
 string check on populated cells. The final column still signals row
 completion. The adapter reconstructs omitted values as empty strings using
-repeated offsets. Numeric values, including tagged missing values, and
+repeated offsets or implicit empty positions in sparse native R batches.
+Numeric values, including tagged missing values, and
 default ReadStat callback behavior are unchanged. The converter supplies the
 converted C-string length to the SAS value callback, retaining the original
 first-NUL semantics through a bounded check. The adapter no longer calls

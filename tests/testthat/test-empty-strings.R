@@ -162,3 +162,48 @@ test_that("Arrow text offsets are rebased across partial and combined slices", {
   expect_null(anotherSAS7bdat:::native_arrow_next(reader$ptr, 1L, FALSE, tags))
   expect_equal(sas7bdat_info(reader)$rows_delivered, nrow(expected))
 })
+
+test_that("R character buffers handle density changes, sparse runs and byte targets", {
+  skip_if_not_installed("haven", "2.5.5")
+  path <- tempfile(fileext = ".sas7bdat")
+  on.exit(unlink(path))
+  n <- 1500L
+  dense <- rep(c("I10", "J189", "caf\u00e9"), length.out = n)
+  dense[701:850] <- ""
+  later <- rep("", n)
+  later[301:1000] <- "later"
+  sparse <- rep("", n)
+  sparse[c(2L, 257L, 511L, 1301L, 1499L)] <- c("a", ".", "  code", "caf\u00e9", "z")
+  expected <- data.frame(dense = dense, sparse = sparse, later = later,
+                         id = as.double(seq_len(n)), blank = rep("", n))
+  suppressWarnings(haven::write_sas(expected, path))
+  for (bytes in list(NULL, "32 KiB")) {
+    cols <- c("blank", "sparse", "id", "later", "dense")
+    result <- collect_chunks(path, chunk_rows = 600L, chunk_bytes = bytes, columns = cols)
+    expect_identical(plain_values(result$data), plain_values(expected[cols]))
+    expect_equal(result$info$rows_decoded, n)
+    expect_equal(result$info$rows_delivered, n)
+    expect_false(anyNA(result$data$sparse))
+    expect_false(anyNA(result$data$blank))
+  }
+})
+
+test_that("Arrow can consume sparse batches prefetched by the R reader", {
+  skip_if_not_installed("haven", "2.5.5")
+  skip_if_not_installed("arrow", "18.1.0")
+  path <- tempfile(fileext = ".sas7bdat")
+  on.exit(unlink(path))
+  expected <- sparse_empty_fixture(path)
+  cols <- c("tail", "text", "blank", "id")
+  reader <- sas7bdat_open(path, chunk_rows = 250L, columns = cols, dates = FALSE)
+  on.exit(sas7bdat_close(reader), add = TRUE)
+  first <- sas7bdat_read_chunk(reader)
+  expect_identical(plain_values(first), plain_values(expected[1:250, cols]))
+  expect_equal(wait_for_decoded(reader, nrow(expected))$rows_decoded, nrow(expected))
+  exported <- anotherSAS7bdat:::native_arrow_next(reader$ptr, 257L, FALSE, rep("", length(cols)))
+  batch <- arrow::RecordBatch$import_from_c(exported$array, exported$schema)
+  expect_identical(plain_values(as.data.frame(batch)), plain_values(expected[251:507, cols]))
+  last <- sas7bdat_read_chunk(reader)
+  expect_identical(plain_values(last), plain_values(expected[508:610, cols]))
+  expect_null(sas7bdat_read_chunk(reader))
+})

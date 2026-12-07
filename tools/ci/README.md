@@ -6,9 +6,11 @@ All jobs fail on `R CMD check` warnings or errors and retain their check logs.
 Release and oldrel jobs also check ReadStat text allocation, cleanup, and
 empty-string conversion (including whether iconv and the SAS value callback
 are called).
-Run `Rscript tools/test-readstat-text-allocation.R` and
-`Rscript tools/test-readstat-empty-string.R` from the repository root with GCC
-on `PATH`, or set `CC` to Clang.
+They also test the native character buffer's sparse and dense representations.
+Run `Rscript tools/test-readstat-text-allocation.R`,
+`Rscript tools/test-readstat-empty-string.R`, and
+`Rscript tools/test-native-character-buffer.R` from the repository root with GCC
+on `PATH`, or set `CC` and `CXX` to compatible Clang executables.
 
 | Platform | R | Compiler/runtime | Arrow |
 | --- | --- | --- | --- |
