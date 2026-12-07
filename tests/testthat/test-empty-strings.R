@@ -54,3 +54,73 @@ test_that("Parquet preserves converted text and empty strings, not nulls", {
     unlink(output)
   }
 })
+
+# Gaps before, between and after populated cells, including a gap crossing
+# the 256-row sampling boundary and an entirely blank last selected column.
+sparse_empty_fixture <- function(path) {
+  n <- 610L
+  input <- data.frame(blank = rep("   ", n), text = rep("", n),
+                      id = as.double(seq_len(n)), tail = rep("   ", n),
+                      stringsAsFactors = FALSE)
+  input$text[c(3L, 255L, 259L, 299L, 301L, 605L)] <-
+    c("J189", "  code", ".", "I10", "hello", "last")
+  input$id[c(17L, 256L)] <- NA_real_
+  suppressWarnings(haven::write_sas(input, path))
+  input$blank[] <- input$tail[] <- ""
+  input
+}
+
+test_that("omitted callbacks preserve gaps, source order and the row-end marker", {
+  skip_if_not_installed("haven", "2.5.5")
+  path <- tempfile(fileext = ".sas7bdat")
+  on.exit(unlink(path))
+  expected <- sparse_empty_fixture(path)
+  for (cols in list(names(expected), c("tail", "text", "blank", "id"),
+                    c("text", "blank"), "text", "tail")) {
+    actual <- collect_chunks(path, chunk_rows = 300L, columns = cols)
+    expect_identical(plain_values(actual$data), plain_values(expected[cols]))
+    expect_equal(vapply(actual$chunks, nrow, integer(1)), c(300L, 300L, 10L))
+    expect_equal(actual$info$rows_decoded, nrow(expected))
+    expect_equal(actual$info$estimation_rows, 256)
+  }
+  # Logical fixed-size accounting must still include omitted blank cells.
+  actual <- collect_chunks(path, chunk_rows = 300L, chunk_bytes = 1024,
+                           columns = c("blank", "tail"))
+  expect_identical(plain_values(actual$data), plain_values(expected[c("blank", "tail")]))
+  rows <- vapply(actual$chunks, nrow, integer(1))
+  full <- ceiling(1024 / actual$info$estimated_row_bytes)
+  expect_true(length(rows) > 1L)
+  expect_true(all(head(rows, -1L) == full))
+  expect_lte(tail(rows, 1L), full)
+  # Changing the requested size slices prefetched buffers containing gaps.
+  reader <- sas7bdat_open(path, chunk_rows = 300L, columns = c("text", "tail"))
+  on.exit(sas7bdat_close(reader), add = TRUE)
+  chunks <- list(sas7bdat_read_chunk(reader), sas7bdat_read_chunk(reader, 7L))
+  repeat {
+    chunk <- sas7bdat_read_chunk(reader, 103L)
+    if (is.null(chunk)) break
+    chunks[[length(chunks) + 1L]] <- chunk
+  }
+  expect_identical(plain_values(do.call(rbind, chunks)),
+                   plain_values(expected[c("text", "tail")]))
+})
+
+test_that("Parquet preserves omitted character cells across batches and selection", {
+  skip_if_not_installed("haven", "2.5.5")
+  skip_if_not_installed("arrow", "18.1.0")
+  skip_if_not(arrow::arrow_with_parquet(), "Arrow was built without Parquet support")
+  path <- tempfile(fileext = ".sas7bdat")
+  output <- tempfile(fileext = ".parquet")
+  on.exit(unlink(c(path, output)))
+  expected <- sparse_empty_fixture(path)
+  cols <- c("tail", "id", "text", "blank")
+  result <- sas7bdat_to_parquet(path, output, chunk_rows = 300L, columns = cols,
+                               progress = FALSE)
+  expect_true(result$completed)
+  expect_equal(result$rows, nrow(expected))
+  expect_equal(result$chunks, 3L)
+  actual <- arrow::read_parquet(output)
+  expect_identical(plain_values(actual), plain_values(expected[cols]))
+  expect_false(anyNA(actual$blank))
+  expect_false(anyNA(actual$tail))
+})

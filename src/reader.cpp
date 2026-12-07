@@ -38,9 +38,16 @@ struct Column {
 
 struct Values {
     std::vector<double> numbers;
-    // One arena per character column, with NUL-terminated cells and offsets.
+    // Length-delimited character payloads. Equal offsets represent empty cells.
     std::vector<char> text;
     std::vector<size_t> offsets;
+
+    // Omitted empty callbacks leave gaps. Reconstruct them in bulk using the
+    // existing batch row count, without storing row positions or NUL bytes.
+    void fill_empty(size_t rows) {
+        if (offsets.size() < rows + 1)
+            offsets.resize(rows + 1, text.size());
+    }
 };
 
 struct Batch {
@@ -73,8 +80,8 @@ struct Batch {
             auto& values = columns[i];
             if (schema[i].string) {
                 values.offsets.reserve(capacity + 1);
-                double width = sampled ? text_per_row[i] * 1.25 :
-                    std::min<size_t>(schema[i].width + 1, 64);
+                double width = sampled ? (text_per_row[i] - 1) * 1.25 :
+                    std::min<size_t>(schema[i].width, 64);
                 values.text.reserve(static_cast<size_t>(std::ceil(capacity * width)));
             } else {
                 values.numbers.reserve(capacity);
@@ -249,6 +256,9 @@ private:
     bool schema_ready = false, requested = false, done = false;
     int requested_rows = 0;
     int expected_columns = 0, last_selected = -1;
+    // Used only while ReadStat submits the schema; the final selected column
+    // must retain its value callback even when its string is empty.
+    readstat_variable_t* previous_selected = nullptr;
     std::vector<Column> source_columns;
     std::vector<int> source_to_output;
     std::unique_ptr<Batch> current, ready;
@@ -308,8 +318,12 @@ private:
         if (!added) return;
         for (size_t i = 0; i < columns.size(); ++i) {
             if (columns[i].string) {
-                const auto& offsets = current->columns[i].offsets;
-                sample_text_bytes[i] += offsets[rows] - offsets[batch_sample_rows];
+                auto& values = current->columns[i];
+                values.fill_empty(rows);
+                const auto& offsets = values.offsets;
+                // Retain the historical decoded-size estimate (including one
+                // logical terminator per cell), not the physical arena size.
+                sample_text_bytes[i] += offsets[rows] - offsets[batch_sample_rows] + added;
                 text_per_row[i] = static_cast<double>(sample_text_bytes[i]) / (sample_rows + added);
             }
         }
@@ -319,6 +333,10 @@ private:
     }
 
     void finish_batch() {
+        // Complete trailing empty runs, including entirely empty columns,
+        // before the batch can be sampled, sliced or exposed to the consumer.
+        for (size_t i = 0; i < columns.size(); ++i)
+            if (columns[i].string) current->columns[i].fill_empty(current->rows);
         if (sample_rows < sample_limit) {
             sample_current(std::min(current->rows, batch_sample_rows + sample_limit - sample_rows));
         } else {
@@ -327,7 +345,7 @@ private:
             for (size_t i = 0; i < columns.size(); ++i)
                 if (columns[i].string)
                     text_per_row[i] = (text_per_row[i] +
-                        static_cast<double>(current->columns[i].text.size()) / current->rows) / 2;
+                        static_cast<double>(current->columns[i].text.size()) / current->rows + 1) / 2;
             refresh_estimate();
         }
     }
@@ -381,7 +399,7 @@ private:
             minimum_row_bytes += columns[i].string ? sizeof(std::string) + 1 + 72 : 9;
         }
         sample_text_bytes.assign(columns.size(), 0);
-        text_per_row.assign(columns.size(), 1); // Includes each cell's terminator.
+        text_per_row.assign(columns.size(), 1); // Historical estimate includes a logical terminator.
         std::unique_lock<std::mutex> lock(mutex);
         schema_ready = true;
         cv.notify_all();
@@ -432,8 +450,17 @@ private:
                 readstat_variable_get_storage_width(variable), index};
             bool keep = self->selected_names.empty();
             for (const auto& name : self->selected_names) if (name == col.name) keep = true;
+            // Variables are submitted in source order. Each later selected
+            // variable proves that its predecessor is not the row-end marker.
+            if (keep) {
+                if (self->previous_selected &&
+                    self->previous_selected->type == READSTAT_TYPE_STRING)
+                    self->previous_selected->skip_empty_string = 1;
+                self->previous_selected = variable;
+            }
             self->source_columns.push_back(std::move(col));
             if (index + 1 == self->expected_columns) {
+                self->previous_selected = nullptr;
                 int result = self->finish_schema();
                 if (result != READSTAT_HANDLER_OK) return result;
             }
@@ -450,12 +477,12 @@ private:
             Values& values = self->current->columns[out];
             if (self->columns[out].string) {
                 const char* text = readstat_string_value(value);
-                if (!text) text = "";
-                size_t length = std::strlen(text);
-                values.text.insert(values.text.end(), text, text + length + 1);
+                const size_t length = text && *text ? std::strlen(text) : 0;
+                values.fill_empty(self->current->rows);
+                if (length)
+                    values.text.insert(values.text.end(), text, text + length);
                 values.offsets.push_back(values.text.size());
-                // Keep the existing decoded-size estimate and chunk boundaries.
-                self->current->bytes += sizeof(std::string) + length + 1 + 72;
+                self->current->bytes += length;
             } else {
                 double number;
                 if (readstat_value_is_tagged_missing(value))
@@ -463,9 +490,11 @@ private:
                 else if (readstat_value_is_system_missing(value)) number = self->missing_values[1];
                 else number = readstat_double_value(value);
                 values.numbers.push_back(number);
-                self->current->bytes += sizeof(double) + sizeof(unsigned char);
             }
             if (index == self->last_selected) {
+                // Account for the fixed decoded-size cost of every selected
+                // cell, including omitted empty strings, exactly once per row.
+                self->current->bytes += self->minimum_row_bytes - 8;
                 ++self->current->rows;
                 self->current->row_ends.push_back(self->current->bytes);
                 ++self->decoded;
@@ -642,13 +671,12 @@ sas_arrow::Owner<ArrowArray> arrow_column(Reader& reader, const Delivery& delive
     if (text) {
         storage.offsets.reserve(static_cast<size_t>(delivery.rows) + 1);
         storage.offsets.push_back(0);
-        // Reserve once using actual decoded text lengths, excluding per-cell NULs.
+        // Reserve once using actual decoded text payload lengths.
         size_t bytes = tags ? delivery.rows : 0;
         if (!tags) {
             for (const auto& slice : delivery.slices) {
                 const auto& values = slice.batch->columns[index];
-                bytes += values.offsets[slice.end] - values.offsets[slice.begin] -
-                    static_cast<size_t>(slice.end - slice.begin);
+                bytes += values.offsets[slice.end] - values.offsets[slice.begin];
             }
         }
         if (bytes > INT_MAX) Rcpp::stop("A Parquet text batch exceeds 2 GiB; reduce chunk_rows.");
@@ -675,9 +703,10 @@ sas_arrow::Owner<ArrowArray> arrow_column(Reader& reader, const Delivery& delive
                 storage.offsets.push_back(static_cast<int32_t>(storage.text.size()));
             } else if (col.string) {
                 const auto begin = values.offsets[j];
-                const auto end = values.offsets[j + 1] - 1;
-                storage.text.insert(storage.text.end(), values.text.data() + begin,
-                                    values.text.data() + end);
+                const auto end = values.offsets[j + 1];
+                if (end != begin)
+                    storage.text.insert(storage.text.end(), values.text.data() + begin,
+                                        values.text.data() + end);
                 storage.offsets.push_back(static_cast<int32_t>(storage.text.size()));
             } else {
                 const double value = values.numbers[j];
@@ -754,9 +783,10 @@ SEXP native_next(SEXP ptr, int n, bool dates) {
                 for (int j = slice.begin; j < slice.end; ++j, ++dest) {
                     if (dest % 16384 == 0) reader.check_interrupt();
                     size_t begin = values.offsets[j];
-                    size_t length = values.offsets[j + 1] - begin - 1;
+                    size_t length = values.offsets[j + 1] - begin;
                     if (length > INT_MAX) Rcpp::stop("SAS string exceeds R's string length limit.");
-                    SET_STRING_ELT(x, dest, Rf_mkCharLenCE(values.text.data() + begin,
+                    const char* text = length ? values.text.data() + begin : "";
+                    SET_STRING_ELT(x, dest, Rf_mkCharLenCE(text,
                         static_cast<int>(length), CE_UTF8));
                 }
             }

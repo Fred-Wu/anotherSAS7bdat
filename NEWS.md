@@ -4,7 +4,10 @@
 
 * Locally modified ReadStat to skip character encoding conversion for empty
   strings after trimming padding, preserving empty-string values in both
-  SAS-to-R and SAS-to-Parquet reads.
+  SAS-to-R and SAS-to-Parquet reads. Skip redundant value callbacks for empty
+  character cells except the last selected column; reconstruct empty offsets
+  in bulk without storing per-cell terminators. Numeric missing values and
+  chunk-size accounting retain their existing behavior.
 
 # anotherSAS7bdat 0.1.0
 

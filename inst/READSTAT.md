@@ -31,6 +31,15 @@ the existing padding trim and destination-size check, returning the same empty
 string. Non-empty input, including spaces in no-trim conversions, continues
 through the original conversion logic.
 
+Local modification: readstat.h and sas/readstat_sas7bdat_read.c support an
+opt-in per-variable skip_empty_string flag. The package enables it for
+selected character columns other than the final selected source column.
+After successful conversion an empty C string can omit its value callback;
+the final column still signals row completion. The adapter reconstructs
+omitted values as empty strings using repeated offsets. Numeric values,
+including tagged missing values, and default ReadStat callback behavior
+are unchanged.
+
 The C++ adapter calls native libiconv entry points on its worker thread, never
 the R API wrappers Riconv_open/Riconv/Riconv_close. On Windows the raw libiconv
 symbols are supplied by R's Riconv.dll, matching the iconv.h shipped with R.

@@ -489,6 +489,12 @@ static readstat_error_t sas7bdat_handle_data_value(readstat_variable_t *variable
             goto cleanup;
         }
 
+        /* Only consumers explicitly opting in can reconstruct omitted cells.
+         * Check the converted value after validation, matching the existing
+         * NUL-terminated string contract. Numeric values are unaffected. */
+        if (variable->skip_empty_string && ctx->scratch_buffer[0] == '\0')
+            return READSTAT_OK;
+
         value.v.string_value = ctx->scratch_buffer;
     } else if (col_info->type == READSTAT_TYPE_DOUBLE) {
         uint64_t  val = 0;
