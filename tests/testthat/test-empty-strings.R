@@ -37,10 +37,13 @@ test_that("Parquet preserves converted text and empty strings, not nulls", {
   skip_if_not_installed("arrow", "18.1.0")
   skip_if_not(arrow::arrow_with_parquet(), "Arrow was built without Parquet support")
   path <- tempfile(fileext = ".sas7bdat")
-  output <- tempfile(fileext = ".parquet")
-  on.exit(unlink(c(path, output)))
+  outputs <- character()
+  on.exit(unlink(c(path, outputs)))
   expected <- empty_string_fixture(path)
   for (dictionary in c(TRUE, FALSE)) {
+    # Windows may retain an open file after reading; never reuse its path.
+    output <- tempfile(fileext = ".parquet")
+    outputs <- c(outputs, output)
     result <- sas7bdat_to_parquet(path, output, chunk_rows = 2L,
                                  encoding = "ISO-8859-1", progress = FALSE,
                                  use_dictionary = dictionary)
