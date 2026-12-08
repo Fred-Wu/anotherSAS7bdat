@@ -1,4 +1,4 @@
-# anotherSAS7bdat 0.1.1 (Unreleased)
+# anotherSAS7bdat 0.1.1
 
 ## Added
 
