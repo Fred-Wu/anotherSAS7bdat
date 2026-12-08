@@ -3,9 +3,14 @@
 `R-CMD-check.yaml` runs on pull requests and manual dispatches.
 All jobs fail on `R CMD check` warnings or errors and retain their check logs.
 
-Release and oldrel jobs also check ReadStat text allocation and cleanup.
-Run `Rscript tools/test-readstat-text-allocation.R` from the repository root
-with GCC on `PATH`, or set `CC` to Clang.
+Release and oldrel jobs also check ReadStat text allocation, cleanup, and
+empty-string conversion (including whether iconv and the SAS value callback
+are called).
+They also test the native character buffer's sparse and dense representations.
+Run `Rscript tools/test-readstat-text-allocation.R`,
+`Rscript tools/test-readstat-empty-string.R`, and
+`Rscript tools/test-native-character-buffer.R` from the repository root with GCC
+on `PATH`, or set `CC` and `CXX` to compatible Clang executables.
 
 | Platform | R | Compiler/runtime | Arrow |
 | --- | --- | --- | --- |
@@ -22,6 +27,15 @@ in the CRAN failures. They are not exact replicas of CRAN's machines: the Debian
 image uses stable Debian rather than testing, compiler patch versions can differ,
 and GitHub no longer supplies the macOS 13 runners used by several CRAN flavors.
 Linux jobs print their OS, R, compiler configuration, and Arrow capabilities.
+
+The Ubuntu release pull-request job also builds the PR base and candidate in
+separate temporary libraries. It compares the same SAS files (all three
+bundled codecs, mixed-density Unicode, all missing tags, legacy encoding
+and conversion failures) through the existing chunk and callback readers,
+and uses the base's single-chunk result as the new full-read oracle.
+The comparison includes metadata, exact numeric bytes, character encodings,
+row boundaries, early termination and Parquet output. It is a correctness
+check, not a benchmark.
 
 ## Dependency bounds
 

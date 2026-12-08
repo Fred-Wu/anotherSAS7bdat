@@ -126,6 +126,16 @@ test_that("native conversion matches R adjustment across slices and missing tags
   }
   expect_null(sas7bdat_read_chunk(reader))
   expect_null(sas7bdat_read_chunk(raw_reader))
+
+  # Full read must preserve every numeric bit pattern, including every SAS
+  # missing tag. Compare to the independent R epoch/class adjustment.
+  expected <- sas7bdat_read_all(path, chunk_rows = 257L, dates = FALSE)
+  for (i in seq_along(expected)) expected[[i]] <- adjust_in_r(expected[[i]], kinds[i])
+  actual <- sas7bdat_read_all(path, chunk_rows = 257L, dates = TRUE)
+  expect_identical(actual, expected)
+  for (i in 1:5)
+    expect_identical(writeBin(as.numeric(actual[[i]]), raw(), size = 8L),
+                     writeBin(as.numeric(expected[[i]]), raw(), size = 8L))
 })
 
 test_that("formats are classified once and conversion follows the reader flag", {

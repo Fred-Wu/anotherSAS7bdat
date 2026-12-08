@@ -1,3 +1,30 @@
+# Unreleased
+
+## Added
+
+* Added `sas7bdat_read_all()` to construct final R vectors directly from
+  bounded native batches without allocating or binding intermediate R chunks.
+
+## Changed
+
+* Locally modified ReadStat to skip character encoding conversion for empty
+  SAS observation cells after trimming padding, leaving generic metadata
+  conversion unchanged and preserving empty-string values in both
+  SAS-to-R and SAS-to-Parquet reads. Use the existing zero-trimmed-length
+  decision to skip redundant value callbacks except for the last selected
+  mapped source column, even if decoded column names collide; reconstruct
+  empty offsets in bulk without storing per-cell
+  terminators, and copy contiguous Arrow text payloads once per slice.
+  R character-vector construction leaves preinitialized empty strings
+  untouched and bypasses entirely empty slices. Numeric missing values
+  and chunk-size accounting retain their existing behavior.
+* Reuse ReadStat scratch capacity across observations and pass converted
+  string lengths to the adapter instead of recomputing them there.
+* For all R read interfaces, store only populated character positions and offsets in sparse
+  batches, falling back to dense offsets when more than half the sampled
+  rows are populated. Skip empty blocks in dense buffers and check interrupts
+  outside the individual string-construction loop.
+
 # anotherSAS7bdat 0.1.0
 
 ## Added

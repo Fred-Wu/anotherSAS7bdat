@@ -18,10 +18,11 @@ if command -v apt-get >/dev/null; then
   clang_cc=clang-23
   clang_cxx=clang++-23
 elif command -v dnf >/dev/null; then
+  # Minimal Fedora images omit the legacy encodings used by the SAS tests.
   dnf install -y gcc gcc-c++ gcc-gfortran clang libcxx-devel libcxxabi-devel \
     cmake ninja-build pkgconf-pkg-config libcurl-devel openssl-devel \
     libxml2-devel libgit2-devel zlib-devel bzip2-devel xz-devel \
-    libzstd-devel libicu-devel libuv-devel
+    libzstd-devel libicu-devel libuv-devel glibc-gconv-extra
   clang_cc=clang
   clang_cxx=clang++
 else
