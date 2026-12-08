@@ -289,7 +289,10 @@ test_that("legacy multibyte decoding and conversion errors match expected SAS va
       callback = function(chunk) seen <<- c(seen, as.character(chunk$text)))
     expect_identical(seen, expected)
   }
-  write_payload(as.raw(0xff))
+  # Supply four bytes with an invalid third byte. Windows Riconv can report
+  # shorter invalid GB18030 inputs as incomplete (EINVAL), which ReadStat
+  # intentionally accepts as a truncated prefix.
+  write_payload(as.raw(c(0x81, 0x30, 0x41, 0x30)))
   expect_error(sas7bdat_read_all(path, chunk_rows = 1L, encoding = "GB18030"),
                "[Cc]onvert|[Ee]ncoding")
   expect_error(collect_chunks(path, chunk_rows = 1L, encoding = "GB18030"),

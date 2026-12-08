@@ -52,7 +52,8 @@ if (base) {
     writeBin(changed, path)
   }
   payload(as.raw(c(0xd6, 0xd0, 0xce, 0xc4)), paths[["legacy"]])
-  payload(as.raw(0xff), paths[["invalid"]])
+  # Four bytes avoid Windows Riconv classifying short invalid input as EINVAL.
+  payload(as.raw(c(0x81, 0x30, 0x41, 0x30)), paths[["invalid"]])
 }
 
 # identical() alone does not distinguish all NaN payloads or string encodings.
