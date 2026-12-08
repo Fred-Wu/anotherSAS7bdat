@@ -1,0 +1,52 @@
+{
+  "date": "2026-12-08",
+  "timezone": "Australia/Sydney",
+  "head": "f07d264c2e005b198ee5fd2075ea08d5d70612c0",
+  "uncommitted_changes": "None; temporary NEWS.md-only edit reverted. Compiled source matches f07d264.",
+  "R": "R version 4.6.1 (2026-06-24 ucrt)",
+  "platform": "x86_64-w64-mingw32",
+  "dependencies": {
+    "Rcpp": "1.1.2",
+    "arrow": "25.0.1",
+    "haven": "2.6.0",
+    "data.table": "1.18.6.1",
+    "digest": "0.6.39"
+  },
+  "baseline": {
+    "version": "0.0.9",
+    "source": "Official CRAN source archive",
+    "sha256": "edd4ca7746da03117ce0fb3152a70c6687722f13e4b30cac945df2cfd7df5bf9"
+  },
+  "scripts": {
+    "generate_dense92.R": "f5dfca39995c0bad0b4c58439a2ced0d92218eb72ad733f2bb356d1196ee887b",
+    "generate_mixed292.R": "22cd921d5b9abdc8c4ca390e3840b2a6b8878c53e8ab485fcf24e80db6fde967",
+    "sample.R": "531dfd836163b4e3f24c8aaf7d66f948f8a27a3cf8b1bc00b40bd54815a9cf2c",
+    "run.ps1": "30be8d8d0269a41239343040464e2aa8ef6b011afbda6264bb77bc5965b1bfa1"
+  },
+  "protocol": {
+    "rounds": 3,
+    "rows": 1000000,
+    "fresh_process_per_sample": true,
+    "warmup": "One full untimed call before each timed call, followed by cleanup and GC",
+    "timed": "Full public API call; read() includes rbindlist and setDF; normal automatic and package GC",
+    "excluded": "Startup, warmup, pre-run GC, validation, output deletion",
+    "settings": "All package defaults; only required path/output/callback arguments supplied",
+    "parquet": "Direct sas7bdat_to_parquet() for each version, independent of the R read APIs",
+    "order": "Alternating dataset and method order; see run.ps1",
+    "validation": "Every timed result: row count, column order, per-column SHA256 values and types against generator metadata"
+  },
+  "fixtures": {
+    "dense92": {
+      "rows": 1000000,
+      "columns": 92,
+      "bytes": 809172992,
+      "sha256": "cbf2807ed07bc91d3c65f9334a0c3cbd3645976ea1b795f95db00c930af551f1"
+    },
+    "mixed292": {
+      "rows": 1000000,
+      "columns": 292,
+      "bytes": 1638531072,
+      "sha256": "793c2ebbf5a2abfbcfd759ba38d9fc95373ff0ba2fd17803669a4182aa57a51b"
+    }
+  }
+}

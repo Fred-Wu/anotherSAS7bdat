@@ -1,8 +1,0 @@
-"case_id","variant","version","mode","fixture","chunk_bytes","dictionary","output_bytes","rows","columns","trial","seconds","position"
-1,"cran009","0.0.9","parquet","common","NULL","all",214768398,1000000,92,1,NA,1
-2,"release010","0.1.0","parquet","common","NULL","all",214768430,1000000,92,1,NA,2
-3,"release010","0.1.0","parquet","common","NULL","selected_off",276303867,1000000,92,1,NA,1
-4,"release010","0.1.0","read","common","NULL",NA,NA,1000000,92,1,NA,4
-5,"haven","2.6.0","read","common",NA,NA,NA,1000000,92,1,NA,5
-6,"release010","0.1.0","parquet","common","NULL","numeric_off",292627330,1000000,92,1,NA,1
-7,"release010","0.1.0","parquet","common","NULL","none",321582971,1000000,92,1,NA,2
