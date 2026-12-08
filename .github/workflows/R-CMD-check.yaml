@@ -17,10 +17,11 @@ jobs:
       matrix:
         # Explicit labels keep Intel and ARM coverage when macos-latest moves.
         os: [macos-15-intel, macos-15, macos-26-intel, macos-26]
-        r: [release, oldrel-1]
+        r: [release, oldrel-1, devel]
         include:
           - {os: ubuntu-latest, r: release}
           - {os: ubuntu-latest, r: oldrel-1}
+          - {os: ubuntu-latest, r: devel}
           - {os: windows-latest, r: release}
           - {os: windows-latest, r: oldrel-1}
           - {os: windows-latest, r: devel}
