@@ -1,0 +1,7 @@
+"dataset","version","mode","round","seconds","rows","columns","validated"
+"dense92","2.6.0","haven::read_sas",1,19.82,1000000,92,TRUE
+"mixed292","2.6.0","haven::read_sas",1,102.34,1000000,292,TRUE
+"dense92","2.6.0","haven::read_sas",2,13.18,1000000,92,TRUE
+"mixed292","2.6.0","haven::read_sas",2,72.27,1000000,292,TRUE
+"dense92","2.6.0","haven::read_sas",3,13.5,1000000,92,TRUE
+"mixed292","2.6.0","haven::read_sas",3,67.73,1000000,292,TRUE

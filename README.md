@@ -237,15 +237,19 @@ Type settings are `numeric`, `character`, `date`, `datetime`, and `time`.
 
 - **SAS to Parquet:** `chunk_rows = 100000L`, `chunk_bytes = NULL`,
   `dates = TRUE`, `compression = "snappy"`, `missing_tags = FALSE`,
-  `progress = FALSE`.
+  `progress = FALSE`; dictionary encoding enabled for all columns (default).
 - **SAS to R:** `chunk_rows = 100000L`, `chunk_bytes = NULL`, `dates = TRUE`;
-  chunks combined with `data.table::rbindlist()`.
+  `sas7bdat_read()` chunks retained and combined with `data.table::rbindlist()`,
+  including conversion to a data frame. `sas7bdat_read_all()` returns the
+  complete data frame directly.
 - **haven:** `haven::read_sas(path, progress = FALSE)`.
 
-**Benchmark date: 6 December 2026.**[^benchmark-system]
+**Benchmark date: 8 December 2026.**[^benchmark-system]
 
-One synthetic, uncompressed `.sas7bdat` file generated with
-`haven::write_sas()` contains 1,000,000 rows and 92 columns:
+Two synthetic, uncompressed `.sas7bdat` files generated with
+`haven::write_sas()` each contain 1,000,000 rows.
+
+**Dense (92 columns):**
 
 - Two unique hashed text IDs.
 - Six dates and six datetimes.
@@ -255,57 +259,39 @@ One synthetic, uncompressed `.sas7bdat` file generated with
 - 12 text categories, including `sex` (Male/Female), `visit_type`, and `site`.
 
 Numeric and temporal columns each contain 1% missing values.
-Tables show **median elapsed seconds (Min - Max)** over five runs per case.
+Text columns are populated.
+
+**Mixed dense/sparse (292 columns):** the same 92 columns, unchanged, plus
+200 diagnosis-code columns in four groups of 50. The first two columns in
+each group are 98% populated; the other 48 are 5% populated. Empty cells
+contain `""`, not `NA`. Across the 200 added columns, 91.28% of cells are empty.
+
+Tables show **median elapsed seconds (min - max)** over three runs per case.
 Each run uses a fresh R process and one untimed warm-up.
-Startup, warm-up, data generation, validation
-and output deletion are excluded.
+SAS-to-R timings include constructing the complete result; `sas7bdat_read()`
+timings include combining the chunks. Normal garbage collection is included.
+Startup, warm-up, pre-run garbage collection, data generation, validation
+and output deletion are excluded. Haven was measured separately after the
+package comparisons using regenerated data with identical column values and types.
+All 36 measured outputs passed column-value hash and type validation.
 
 ### SAS to Parquet
 
-| Version | Dictionary encoding | Elapsed (s) | Output (MiB) |
-| --- | --- | ---: | ---: |
-| 0.0.9 | All columns (default) | 3.89 (3.71-4.37) | 204.8 |
-| 0.1.0 | All columns | 3.89 (3.25-3.96) | 204.8 |
-| 0.1.0 | Selected columns disabled | 2.81 (2.67-4.18) | 263.5 |
-| 0.1.0 | All numeric disabled | 3.13 (2.78-3.67) | 279.1 |
-| 0.1.0 | All disabled | 3.51 (2.96-4.03) | 306.7 |
+Direct conversion with `sas7bdat_to_parquet()`:
 
-For 0.1.0, **All columns** uses `use_dictionary = TRUE`; **All disabled** uses
-`use_dictionary = FALSE`. The other two cases use `use_dictionary = TRUE`
-with these settings.
-
-**Selected columns disabled**
-disables dictionaries for IDs, datetimes and numeric measurements:
-
-```r
-dictionary_encoding = list(
-  cols = c(
-    id = FALSE, encounter_id = FALSE,
-    "admitted_at:recorded_at" = FALSE,
-    "age:out_of_pocket" = FALSE
-  )
-)
-```
-
-**All numeric disabled** also disables dictionaries for numeric group codes:
-
-```r
-dictionary_encoding = list(
-  numeric = FALSE,
-  datetime = FALSE,
-  cols = c(id = FALSE, encounter_id = FALSE)
-)
-```
+| Version | Dense: 92 columns (s) | Mixed: 292 columns (s) |
+| --- | ---: | ---: |
+| 0.0.9 | 3.60 (3.55-4.11) | 8.61 (8.23-8.75) |
+| 0.1.1 | 3.25 (3.23-3.38) | 7.38 (7.22-8.57) |
 
 ### SAS to R
 
-| Reader | Elapsed (s) |
-| --- | ---: |
-| anotherSAS7bdat 0.1.0 | 3.98 (3.30-4.19) |
-| haven 2.6.0 | 13.14 (12.69-14.73) |
-
-Reproduce with [`tools/benchmark-release.R`](tools/benchmark-release.R).
-See the [run details](tools/benchmarks/2026-12-06/provenance.json).
+| Version / reader | Dense: 92 columns (s) | Mixed: 292 columns (s) |
+| --- | ---: | ---: |
+| 0.0.9 `sas7bdat_read()` + combine | 3.31 (3.31-3.78) | 10.22 (10.16-10.89) |
+| 0.1.1 `sas7bdat_read()` + combine | 3.30 (3.26-3.92) | 7.08 (6.47-7.12) |
+| 0.1.1 `sas7bdat_read_all()` | 2.06 (2.03-2.13) | 5.23 (5.20-5.39) |
+| haven 2.6.0 `read_sas()` | 13.50 (13.18-19.82) | 72.27 (67.73-102.34) |
 
 ## Development Note
 
@@ -317,6 +303,6 @@ were used to generate and iterate on the implementation.
 
     - Windows 11; Intel Core i7-1370P; 32 GB RAM.
     - R 4.6.1; GCC 14.2.0.
-    - anotherSAS7bdat 0.0.9 (official CRAN source) and 0.1.0
-      (working source with `cols` dictionary controls), both installed from source.
+    - anotherSAS7bdat 0.0.9 (official CRAN source) and the 0.1.1
+      implementation at commit `f07d264`, both installed from source.
     - haven 2.6.0, Arrow 25.0.1, and data.table 1.18.6.1.

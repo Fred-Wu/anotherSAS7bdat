@@ -1,0 +1,39 @@
+{
+  "date": "2026-12-08",
+  "timezone": "Australia/Sydney",
+  "R": "R version 4.6.1 (2026-06-24 ucrt)",
+  "platform": "x86_64-w64-mingw32",
+  "haven": "2.6.0",
+  "method": "haven::read_sas(path)",
+  "settings": "All defaults",
+  "rounds": 3,
+  "protocol": {
+    "fresh_process": true,
+    "warmup": "One full untimed read before each timed read, then cleanup and GC",
+    "timing": "Full public read_sas call, including normal automatic GC",
+    "excluded": "Startup, warmup, pre-run GC, validation and data generation",
+    "order": "Dense then mixed in rounds 1 and 3; mixed then dense in round 2",
+    "comparison": "Additional haven measurements taken after the earlier package measurements, not interleaved with them"
+  },
+  "validation": "Every column value hash and type must match the original generator metadata from pr21-default-benchmark",
+  "fixtures": {
+    "dense92": {
+      "rows": 1000000,
+      "columns": 92,
+      "bytes": 809172992,
+      "sha256": "e78dd1ebcc8e47d9e95d99da6538213f3d2357132dcb5a783e61fc386c7cf0e3"
+    },
+    "mixed292": {
+      "rows": 1000000,
+      "columns": 292,
+      "bytes": 1638531072,
+      "sha256": "f7f2e465d7672242d4260ce45030edacab377a2875f677a8f9640fa3e46c7dbf"
+    }
+  },
+  "scripts": {
+    "generate_dense92.R": "f5dfca39995c0bad0b4c58439a2ced0d92218eb72ad733f2bb356d1196ee887b",
+    "generate_mixed292.R": "22cd921d5b9abdc8c4ca390e3840b2a6b8878c53e8ab485fcf24e80db6fde967",
+    "sample.R": "0e469e94ab1ba2702c367e1b1a61d7f669b19f1906937db1e459107c9688cd4c",
+    "run.ps1": "06f9e8571e7b0792d3d18c397b2636750c1301dc5378f02760668dcbbea8bc23"
+  }
+}
