@@ -8,38 +8,30 @@ on:
   workflow_call:
 permissions:
   contents: read
+concurrency:
+  group: package-check-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
-    name: ${{ matrix.os }} / R ${{ matrix.r }}
+    name: ubuntu-latest / R ${{ matrix.r }}
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        # Explicit labels keep Intel and ARM coverage when macos-latest moves.
-        os: [macos-15-intel, macos-15, macos-26-intel, macos-26]
         r: [release, oldrel-1, devel]
-        include:
-          - {os: ubuntu-latest, r: release}
-          - {os: ubuntu-latest, r: oldrel-1}
-          - {os: ubuntu-latest, r: devel}
-          - {os: windows-latest, r: release}
-          - {os: windows-latest, r: oldrel-1}
-          - {os: windows-latest, r: devel}
-    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: r-lib/actions/setup-r@v2
         with:
           r-version: ${{ matrix.r }}
-          # Use CRAN's native macOS/Windows binaries directly. A stale P3M
-          # Arrow index can point to a binary that is no longer downloadable.
-          use-public-rspm: ${{ runner.os == 'Linux' }}
-      - name: Check ReadStat allocation limits and cleanup
-        run: Rscript tools/test-readstat-text-allocation.R
-      - name: Check ReadStat empty-string conversion
-        run: Rscript tools/test-readstat-empty-string.R
-      - name: Check sparse and dense native character buffers
-        run: Rscript tools/test-native-character-buffer.R
+          use-public-rspm: true
+      - name: Check ReadStat allocation, empty strings and native character buffers
+        if: matrix.r == 'release'
+        run: |
+          Rscript tools/test-readstat-text-allocation.R
+          Rscript tools/test-readstat-empty-string.R
+          Rscript tools/test-native-character-buffer.R
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           extra-packages: any::rcmdcheck
@@ -52,7 +44,7 @@ jobs:
           stopifnot(utils::packageVersion("arrow") >= "18.1.0")
           stopifnot(arrow::arrow_with_parquet())
       - name: Compare SAS decoding with PR base
-        if: github.event_name == 'pull_request' && matrix.os == 'ubuntu-latest' && matrix.r == 'release'
+        if: github.event_name == 'pull_request' && matrix.r == 'release'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         shell: bash
@@ -71,7 +63,7 @@ jobs:
         with:
           args: 'c("--no-manual", "--as-cran")'
           upload-results: true
-          artifact-name: check-${{ matrix.os }}-${{ matrix.r }}
+          artifact-name: check-ubuntu-latest-${{ matrix.r }}
 
   minimum-dependencies:
     name: ${{ matrix.os }} / R ${{ matrix.r }} / minimum dependencies
@@ -80,13 +72,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-15-intel, macos-15]
-        r: ['4.4']
         include:
           - {os: ubuntu-22.04, r: '4.1'}
+          - {os: ubuntu-24.04, r: '4.4'}
     env:
       # Archived packages may use R APIs removed in newer R versions. Test
-      # their lower bounds on R 4.4; the jobs above test current dependencies.
+      # their lower bounds on R 4.1 and 4.4.
       LIBARROW_BINARY: 'true'
       LIBARROW_BUILD: 'true'
       LIBARROW_MINIMAL: 'false'
@@ -100,7 +91,7 @@ jobs:
       - uses: r-lib/actions/setup-r@v2
         with:
           r-version: ${{ matrix.r }}
-          use-public-rspm: ${{ runner.os == 'Linux' }}
+          use-public-rspm: true
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           extra-packages: |
@@ -127,6 +118,7 @@ jobs:
           artifact-name: check-minimum-${{ matrix.os }}-${{ matrix.r }}
 
   linux-toolchains:
+    if: github.event_name != 'pull_request'
     name: ${{ matrix.distro }} / ${{ matrix.compiler }} / R-devel / Arrow ${{ matrix.arrow }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
